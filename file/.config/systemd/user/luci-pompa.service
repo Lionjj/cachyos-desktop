@@ -1,0 +1,11 @@
+[Unit]
+Description=Luci di pompa e ventole (le velocita' restano al dispositivo)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/luci pompa
+Restart=on-failure
+RestartSec=5
+# 3 = controllo del raffreddamento fallito: non riprovare
+RestartPreventExitStatus=3

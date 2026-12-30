@@ -1,0 +1,16 @@
+[Unit]
+Description=Sfondo animato Frame-rust su %i
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+# SCENA=<id> oppure VIDEO=<file> in ~/.config/sfondi/<monitor>.conf
+EnvironmentFile=%h/.config/sfondi/%i.conf
+# awww deve partire prima, altrimenti la sua immagine copre il video
+ExecStartPre=/bin/sh -c 'for i in $(seq 40); do awww query >/dev/null 2>&1 && exit 0; sleep 0.5; done; exit 0'
+ExecStart=%h/.local/bin/sfondo-avvia %i
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

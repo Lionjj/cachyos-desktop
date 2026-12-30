@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Toglie lavoro inutile a Hyprland, che per ogni fotogramma di sfondo ridisegna lo schermo:
+- congela lo sfondo animato degli schermi coperti da finestre, lo riprende sul desktop vuoto;
+- congela tutti gli sfondi se la modalita' scelta lo chiede (file ~/.local/state/sfondi-fermi, poi segnale USR1);
+- la striscia LED segue lo schermo solo con un gioco o un video a schermo intero (mai dopo "luci fissi" o "luci spegni")."""
+import json, os, re, select, signal, socket, subprocess, sys, time
+R, H = os.environ["XDG_RUNTIME_DIR"], os.path.expanduser("~")
+BASE = os.path.join(R, "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"])
+GIOCO = re.compile(r"^(steam_app_\d+|gamescope)$")
+EVENTI = (b"openwindow", b"closewindow", b"movewindow", b"workspace", b"focusedmon", b"fullscreen", b"moveworkspace", b"changefloatingmode", b"monitor")
+try: STRISCIA = json.load(open(H+"/.config/luci/luci.json")).get("schermo", "DP-3")
+except (OSError, ValueError): STRISCIA = "DP-3"
+fermi = {}                                        # schermo: pid congelato
+segue = None
+
+def sd(*c): return subprocess.run(["systemctl", "--user", *c], capture_output=True, text=True).stdout.strip()
+def chiedi(cosa):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(2); s.connect(BASE+"/.socket.sock"); s.send(b"j/"+cosa.encode()); d = b""
+        while (p := s.recv(65536)): d += p
+    return json.loads(d)
+def manda(pid, segnale):
+    try: os.kill(pid, segnale); return True
+    except ProcessLookupError: return False
+
+def sistema():
+    global segue
+    finestre, schermi = chiedi("clients"), chiedi("monitors")
+    tutti = os.path.exists(H+"/.local/state/sfondi-fermi")
+    for m in schermi:
+        aree = {m["activeWorkspace"]["name"], m["specialWorkspace"]["name"]}
+        qui = [f for f in finestre if f["mapped"] and not f["hidden"] and f["workspace"]["name"] in aree]
+        nome, coperto = m["name"], tutti or any(not f["floating"] or f["fullscreen"] for f in qui)
+        pid = int(sd("show", "-P", "MainPID", f"sfondo@{nome}.service") or 0)
+        if fermi.get(nome) not in (None, pid): fermi.pop(nome)            # lo sfondo e' ripartito da capo
+        if coperto and pid and nome not in fermi:
+            eta = time.time()-os.stat(f"/proc/{pid}").st_ctime
+            if eta > 6 and manda(pid, signal.SIGSTOP): fermi[nome] = pid  # appena nato: prima deve disegnare
+        elif not coperto and nome in fermi: manda(fermi.pop(nome), signal.SIGCONT)
+        if nome == STRISCIA:
+            ora = any(f["fullscreen"] >= 2 or GIOCO.match(f["class"]) for f in qui) and not os.path.exists(H+"/.local/state/luci-fissa")
+            if ora != segue: segue = ora; sd("start" if ora else "stop", "luci-schermo.service")
+
+def respira():
+    """Un istante ogni tanto, cosi' lo sfondo congelato smaltisce i messaggi in coda e non viene scollegato."""
+    for p in fermi.values(): manda(p, signal.SIGCONT)
+    time.sleep(.03)
+    for p in fermi.values(): manda(p, signal.SIGSTOP)
+
+def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    sveglia, squillo = os.pipe(); signal.signal(signal.SIGUSR1, lambda *_: os.write(squillo, b"x"))
+    s = socket.socket(socket.AF_UNIX); s.connect(BASE+"/.socket2.sock"); resto, da_fare, giro = b"", True, time.monotonic()
+    try:
+        while True:
+            pronti = select.select([s, sveglia], [], [], .25 if da_fare else 10)[0]
+            if sveglia in pronti: os.read(sveglia, 64); da_fare, giro = True, 0
+            if s in pronti:
+                d = s.recv(65536)
+                if not d: return
+                *righe, resto = (resto+d).split(b"\n"); da_fare = da_fare or any(r.startswith(EVENTI) for r in righe)
+                if time.monotonic()-giro < 1: continue                    # aspetta che le finestre si fermino
+            if da_fare or time.monotonic()-giro >= 10:
+                if not da_fare: respira()
+                try: sistema()
+                except (OSError, ValueError, KeyError) as e: print("riprovo:", e, flush=True)
+                da_fare, giro = False, time.monotonic()
+    finally:
+        for p in fermi.values(): manda(p, signal.SIGCONT)
+main()

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Avvia lo sfondo del monitor $1. In ~/.config/sfondi/<monitor>.conf: SCENA=<id Workshop o cartella> oppure VIDEO=<file>
+W="$HOME/.local/share/Steam/steamapps"
+if [ -n "${SCENA:-}" ]; then
+    case "$SCENA" in /*) D="$SCENA" ;; *) D="$W/workshop/content/431960/$SCENA" ;; esac
+    [ -d "$D" ] || { echo "Sfondo $SCENA non scaricato" >&2; exit 1; }
+    # --high-perf = scheda NVIDIA: con quella Intel lo schermo resta nero
+    exec /usr/bin/frame-tools run-scene "$D" --monitor "$1" --fps "${FPS:-30}" --mute --high-perf --no-tray --we-assets "$W/common/wallpaper_engine/assets"
+fi
+exec /usr/bin/frame-tools run-video "$VIDEO" --monitor "$1"

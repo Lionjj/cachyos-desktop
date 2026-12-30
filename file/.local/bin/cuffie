@@ -1,0 +1,14 @@
+#!/bin/sh
+# Collega o scollega le AirPods dal PC, senza aspettare che lo facciano loro
+M=$(bluetoothctl devices Paired | awk '/AirPods/{print $2; exit}')
+avviso() { echo "$1"; notify-send -a Cuffie -t 2500 "AirPods" "$1"; }
+[ -n "$M" ] || { avviso "Non associate: lancia airpods-associa"; exit 1; }
+if bluetoothctl info "$M" | grep -q '^[[:space:]]*Connected: yes'; then
+    timeout 10 bluetoothctl disconnect "$M" >/dev/null && avviso "Scollegate"; exit
+fi
+bluetoothctl power on >/dev/null
+for i in 1 2 3; do
+    timeout 12 bluetoothctl connect "$M" >/dev/null 2>&1 && { avviso "Collegate"; exit 0; }
+    sleep 0.5
+done
+avviso "Non rispondono: apri la custodia o indossale"; exit 1

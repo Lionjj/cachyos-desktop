@@ -1,0 +1,12 @@
+#!/bin/sh
+# riavvia-shell        riavvia barra, widget e notifiche (una sola copia) e controlla che funzionino
+# riavvia-shell ferma  le ferma soltanto, prima di modificarne i file
+for i in 1 2 3 4 5 6; do
+    pkill -u "$(id -u)" -x qs; pkill -u "$(id -u)" -x quickshell
+    sleep 0.5; pgrep -u "$(id -u)" -x 'qs|quickshell' >/dev/null || break
+    [ $i -ge 4 ] && { pkill -9 -u "$(id -u)" -x qs; pkill -9 -u "$(id -u)" -x quickshell; }
+done
+[ "${1:-}" = ferma ] && exit 0
+hyprctl dispatch 'hl.dsp.exec_cmd("qs -d")' >/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; qs ipc call theme list 2>/dev/null | grep -q '"ok":true' && exit 0; done
+exit 1

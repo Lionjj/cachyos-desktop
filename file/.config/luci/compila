@@ -1,0 +1,6 @@
+#!/bin/sh
+# Compila il lettore dei bordi dello schermo (serve solo la prima volta)
+set -e; cd "$(dirname "$0")"
+wayland-scanner client-header wlr-screencopy-unstable-v1.xml wlr-screencopy.h
+wayland-scanner private-code wlr-screencopy-unstable-v1.xml wlr-screencopy.c
+cc -O3 -march=native -o bordi bordi.c wlr-screencopy.c -lwayland-client; rm wlr-screencopy.h wlr-screencopy.c

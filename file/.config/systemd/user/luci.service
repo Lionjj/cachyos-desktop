@@ -1,0 +1,11 @@
+[Unit]
+Description=LED con i colori del desktop (striscia, scheda madre, tastiera)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/luci
+
+[Install]
+WantedBy=graphical-session.target

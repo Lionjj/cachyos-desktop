@@ -1,0 +1,115 @@
+{
+  "animationPreset": "smooth",
+  "barAutohide": false,
+  "barHeight": 48,
+  "barLeft": [
+    "workspaces"
+  ],
+  "barMargin": 24,
+  "barRight": [
+    "notifications",
+    "bluetooth",
+    "volume",
+    "claude",
+    "battery"
+  ],
+  "barShadow": false,
+  "barSideMargin": 16,
+  "barSides": "capsule",
+  "barStyle": "island",
+  "chipFigure": "hover",
+  "chipHover": "widen",
+  "chipShape": "icon",
+  "clockFormat": "HH:mm",
+  "desktopGround": "liquid",
+  "desktopTheme": "modern",
+  "dockAlignment": "center",
+  "dockAutohide": true,
+  "dockEdge": "bottom",
+  "dockGround": "liquid",
+  "dockIconSize": 48,
+  "islandActivities": [
+    "machine",
+    "privacy",
+    "timer",
+    "media"
+  ],
+  "islandAttached": false,
+  "islandSpectrum": true,
+  "islandSummary": true,
+  "lockBlur": 10,
+  "lockClock": "stacked",
+  "lockMusic": "lyrics",
+  "lockMusicGround": "wallpaper",
+  "mediaCover": "circle",
+  "motionCurve": "OutCubic",
+  "osdStyle": "island",
+  "screenCorners": true,
+  "surfaceStyle": "liquid",
+  "terminalGround": "glass",
+  "widgetShadow": false,
+  "windowGlass": false,
+  "windowShadow": false,
+  "workspaceNumbers": "block",
+  "workspaceStyle": "rings",
+  "centreBlocks": [
+    {
+      "col": 2,
+      "id": "toggles",
+      "key": "toggles",
+      "row": 5,
+      "size": "2x3"
+    },
+    {
+      "col": 2,
+      "id": "volume",
+      "key": "volume",
+      "row": 4,
+      "size": "2x1"
+    },
+    {
+      "col": 0,
+      "id": "brightness",
+      "key": "brightness",
+      "row": 4,
+      "size": "2x1"
+    },
+    {
+      "col": 0,
+      "id": "appearance",
+      "key": "appearance",
+      "row": 5,
+      "size": "2x3"
+    },
+    {
+      "col": 0,
+      "id": "calendar",
+      "key": "calendar",
+      "row": 0,
+      "size": "2x4"
+    },
+    {
+      "col": 2,
+      "id": "notifications",
+      "key": "notifications-1",
+      "row": 0,
+      "size": "2x4"
+    }
+  ],
+  "centreColumns": 4,
+  "centreRows": 8,
+  "centreTop": {
+    "left": [],
+    "right": [
+      "stats",
+      "pet",
+      "board",
+      "settings",
+      "lock",
+      "logout",
+      "suspend",
+      "reboot",
+      "shutdown"
+    ]
+  }
+}

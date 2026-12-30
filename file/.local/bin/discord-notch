@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Collega il notch alla chiamata vocale di Discord, tramite il suo collegamento locale ufficiale (RPC).
+  discord-notch configura [ID]   chiede ID e segreto della propria applicazione Discord in una finestra, poi l'autorizzazione in Discord (una volta)
+  discord-notch segui       usato dalla barra: una riga JSON a ogni cambiamento; comandi da stdin: muto, sordo, esci
+  discord-notch scollega    cancella segreto e autorizzazione da questo PC
+Segreto e autorizzazione stanno in ~/.config/discord-notch/accesso.json, leggibile solo dall'utente."""
+import json, os, selectors, socket, struct, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+CARTELLA = os.path.expanduser("~/.config/discord-notch"); ACCESSO = CARTELLA+"/accesso.json"
+RITORNO = "http://localhost"
+PERMESSI = ["rpc", "rpc.voice.read", "rpc.voice.write"]
+EVENTI = ["VOICE_STATE_CREATE", "VOICE_STATE_UPDATE", "VOICE_STATE_DELETE", "SPEAKING_START", "SPEAKING_STOP"]
+
+class Rifiuto(Exception): pass           # Discord ha risposto no: ritentare subito non serve
+
+def leggi():
+    try: return json.load(open(ACCESSO))
+    except (FileNotFoundError, ValueError): return {}
+
+def salva(d):
+    os.makedirs(CARTELLA, mode=0o700, exist_ok=True)
+    with open(os.open(ACCESSO+".tmp", os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600), "w") as f: json.dump(d, f)
+    os.replace(ACCESSO+".tmp", ACCESSO)
+
+def gettone(d, **campi):
+    dati = urllib.parse.urlencode({"client_id": d["cliente"], "client_secret": d["segreto"], **campi}).encode()
+    r = urllib.request.Request(d.get("indirizzo", "https://discord.com/api/oauth2/token"), dati, {"User-Agent": "discord-notch/1.0"})
+    try:
+        with urllib.request.urlopen(r, timeout=15) as f: t = json.load(f)
+    except urllib.error.HTTPError as e:
+        try: motivo = json.load(e).get("error", "")
+        except ValueError: motivo = ""
+        if e.code in (400, 401): raise Rifiuto(motivo or f"HTTP {e.code}")
+        raise OSError(f"HTTP {e.code}")
+    d.update(accesso=t["access_token"], rinnovo=t["refresh_token"], scade=time.time()+t["expires_in"])
+    salva(d)
+
+class Discord:
+    """Messaggi: tipo e lunghezza (4 byte l'uno), poi JSON."""
+    def __init__(self, d):
+        base = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+        for p in [d["presa"]] if d.get("presa") else [f"{base}/discord-ipc-{i}" for i in range(10)]:
+            s = socket.socket(socket.AF_UNIX); s.settimeout(10)
+            try: s.connect(p); break
+            except OSError: s.close()
+        else: raise OSError("Discord chiuso")
+        self.s, self.resto = s, b""
+        self.manda(0, {"v": 1, "client_id": d["cliente"]})
+        self.aspetta(lambda m: m.get("evt") == "READY")
+    def manda(self, tipo, m):
+        b = json.dumps(m).encode(); self.s.sendall(struct.pack("<II", tipo, len(b))+b)
+    def chiedi(self, cmd, args=None, evt=None):
+        n = str(uuid.uuid4()); m = {"cmd": cmd, "args": args or {}, "nonce": n}
+        if evt: m["evt"] = evt
+        self.manda(1, m); return n
+    def ricevi(self):
+        """Legge quel che c'e' e restituisce i messaggi completi."""
+        b = self.s.recv(65536)
+        if not b: raise OSError("Discord ha chiuso")
+        self.resto += b; fuori = []
+        while len(self.resto) >= 8:
+            tipo, n = struct.unpack("<II", self.resto[:8])
+            if len(self.resto) < 8+n: break
+            m = json.loads(self.resto[8:8+n] or b"{}"); self.resto = self.resto[8+n:]
+            if tipo == 2: raise Rifiuto(m.get("message", "chiuso"))
+            if tipo == 3: self.manda(4, m)
+            else: fuori.append(m)
+        return fuori
+    def aspetta(self, giusto, secondi=10):
+        """Solo durante l'accesso, quando non arrivano altri eventi."""
+        fine = time.monotonic()+secondi
+        while (resta := fine-time.monotonic()) > 0:
+            self.s.settimeout(resta)
+            for m in self.ricevi():
+                if giusto(m):
+                    self.s.settimeout(10)
+                    if m.get("evt") == "ERROR": raise Rifiuto((m.get("data") or {}).get("message", "errore"))
+                    return m.get("data") or {}
+        raise OSError("nessuna risposta")
+    def domanda(self, cmd, args, secondi=10):
+        n = self.chiedi(cmd, args); return self.aspetta(lambda m: m.get("nonce") == n, secondi)
+
+def configura(noto=""):
+    avviso = lambda t, tipo="--info": subprocess.run(["zenity", tipo, "--title=Discord nel notch", "--width=420", "--no-markup", "--text="+t], stderr=subprocess.DEVNULL)
+    r = subprocess.run(["zenity", "--forms", "--title=Discord nel notch", "--text=Dalla pagina OAuth2 della tua applicazione Discord",
+        "--separator=\n", *([] if noto else ["--add-entry=Client ID"]), "--add-password=Client secret"], capture_output=True, text=True)
+    cliente, segreto = [noto, r.stdout.strip()] if noto else [x.strip() for x in (r.stdout.rstrip("\n").split("\n")+["", ""])[:2]]
+    if r.returncode or not (segreto or cliente and not noto): sys.exit("Annullato: non ho cambiato nulla.")
+    if not (cliente.isdigit() and 17 <= len(cliente) <= 20) or not segreto:
+        t = "Il Client ID e' un numero di 17-20 cifre, e serve anche il Client secret."; avviso(t, "--error"); sys.exit(t)
+    if not segreto.replace("-", "").replace("_", "").isalnum() or len(segreto) < 24:
+        t = "Quello che hai incollato non e' la chiave: copiala di nuovo dalla pagina di Discord e riprova."; avviso(t, "--error"); sys.exit(t)
+    d = {"cliente": cliente, "segreto": segreto}
+    try:
+        c = Discord(d); print("Ora approva la richiesta che compare in Discord (2 minuti).", flush=True)
+        codice = c.domanda("AUTHORIZE", {"client_id": cliente, "scopes": PERMESSI}, 120)["code"]
+        gettone(d, grant_type="authorization_code", code=codice, redirect_uri=RITORNO)
+        c.domanda("AUTHENTICATE", {"access_token": d["accesso"]})
+    except Rifiuto as e:
+        t = "Il segreto non e' quello giusto: generane uno nuovo e copialo col pulsante." if "invalid_client" in str(e) \
+            else "Manca il reindirizzamento: nella pagina OAuth2 aggiungi http://localhost in Reindirizzamenti e premi Salva modifiche." if "redirect_uri" in str(e) \
+            else f"Discord ha rifiutato: {e}"
+        avviso(t, "--error"); sys.exit(t)
+    except (OSError, socket.timeout) as e:
+        t = f"Non riuscito: {e}"; avviso(t, "--error"); sys.exit(t)
+    print("Collegato."); avviso("Collegato. Entra in un canale vocale: lo vedrai nel notch.")
+
+class Chiamata:
+    def __init__(self, d, c):
+        self.c, self.attese, self.canale, self.persone, self.muto, self.sordo = c, {}, None, {}, False, False
+        self.server, self.ultimo = "", None
+        self.io = c.domanda("AUTHENTICATE", {"access_token": d["accesso"]}).get("user", {}).get("id", "")
+        for e in ("VOICE_CHANNEL_SELECT", "VOICE_SETTINGS_UPDATE"): self.chiedi("SUBSCRIBE", {}, e)
+        self.chiedi("GET_VOICE_SETTINGS"); self.chiedi("GET_SELECTED_VOICE_CHANNEL")
+    def chiedi(self, cmd, args=None, evt=None): self.attese[self.c.chiedi(cmd, args, evt)] = cmd
+    def persona(self, v):
+        u, s, prima = v.get("user", {}), v.get("voice_state", {}), self.persone.get(v.get("user", {}).get("id"), {})
+        if not u.get("id"): return
+        a = u.get("avatar")
+        self.persone[u["id"]] = {"id": u["id"], "nome": v.get("nick") or u.get("global_name") or u.get("username", "?"),
+            "foto": f"https://cdn.discordapp.com/avatars/{u['id']}/{a}.png?size=64" if a else "", "io": u["id"] == self.io,
+            "muto": bool(s.get("mute") or s.get("self_mute") or s.get("suppress")), "sordo": bool(s.get("deaf") or s.get("self_deaf")),
+            "parla": prima.get("parla", False)}
+    def entra(self, canale):
+        nuovo = (canale or {}).get("id")
+        if self.canale and self.canale["id"] != nuovo:
+            for e in EVENTI: self.chiedi("UNSUBSCRIBE", {"channel_id": self.canale["id"]}, e)
+        if nuovo and (not self.canale or self.canale["id"] != nuovo):
+            for e in EVENTI: self.chiedi("SUBSCRIBE", {"channel_id": nuovo}, e)
+        self.persone, self.server = {}, ""
+        self.canale = canale if nuovo else None
+        if not nuovo: return
+        for v in canale.get("voice_states", []): self.persona(v)
+        if canale.get("guild_id"): self.chiedi("GET_GUILD", {"guild_id": canale["guild_id"]})
+    def messaggio(self, m):
+        e, d, cmd = m.get("evt"), m.get("data") or {}, self.attese.pop(m.get("nonce"), None)
+        if e == "ERROR": print("Discord:", cmd, d.get("message"), file=sys.stderr, flush=True); return
+        if cmd == "GET_SELECTED_VOICE_CHANNEL": self.entra(d)
+        elif cmd == "GET_GUILD": self.server = d.get("name", "") if self.canale and self.canale.get("guild_id") == d.get("id") else self.server
+        elif cmd in ("GET_VOICE_SETTINGS", "SET_VOICE_SETTINGS") or e == "VOICE_SETTINGS_UPDATE":
+            self.muto, self.sordo = bool(d.get("mute")), bool(d.get("deaf"))
+        elif m.get("cmd") != "DISPATCH": return
+        elif e == "VOICE_CHANNEL_SELECT":
+            if d.get("channel_id"): self.chiedi("GET_SELECTED_VOICE_CHANNEL")
+            else: self.entra(None)
+        elif e in ("VOICE_STATE_CREATE", "VOICE_STATE_UPDATE"): self.persona(d)
+        elif e == "VOICE_STATE_DELETE": self.persone.pop(d.get("user", {}).get("id"), None)
+        elif e in ("SPEAKING_START", "SPEAKING_STOP") and d.get("user_id") in self.persone:
+            self.persone[d["user_id"]]["parla"] = e == "SPEAKING_START"
+    def comando(self, r):
+        if r == "muto": self.chiedi("SET_VOICE_SETTINGS", {"mute": not self.muto, **({"deaf": False} if self.sordo else {})})
+        elif r == "sordo": self.chiedi("SET_VOICE_SETTINGS", {"deaf": not self.sordo})
+        elif r == "esci": self.chiedi("SELECT_VOICE_CHANNEL", {"channel_id": None})
+    def stato(self):
+        if not self.canale: return {"stato": "pronto"}
+        return {"stato": "chiamata", "canale": self.canale.get("name") or "Chiamata", "server": self.server, "muto": self.muto, "sordo": self.sordo,
+                "persone": sorted(self.persone.values(), key=lambda p: (not p["io"], p["nome"].lower()))}
+
+def segui():
+    ultimo = None; sel = selectors.DefaultSelector(); sel.register(0, selectors.EVENT_READ); righe = b""
+    def dici(s):
+        nonlocal ultimo
+        if s != ultimo: ultimo = s; print(json.dumps(s, ensure_ascii=False), flush=True)
+    def comandi():
+        nonlocal righe
+        b = os.read(0, 4096)
+        if not b: sys.exit()              # la barra si e' chiusa
+        righe += b; *pronte, righe = righe.split(b"\n"); return [r.decode(errors="ignore").strip() for r in pronte]
+    def pausa(secondi):
+        fine = time.monotonic()+secondi
+        while (resta := fine-time.monotonic()) > 0:
+            if sel.select(resta): comandi()
+    while True:
+        d = leggi()
+        if not d.get("accesso"): dici({"stato": "da_configurare"}); pausa(5); continue
+        c = None
+        try:
+            if d["scade"]-time.time() < 86400: gettone(d, grant_type="refresh_token", refresh_token=d["rinnovo"])
+            c = Discord(d); ch = Chiamata(d, c); sel.register(c.s, selectors.EVENT_READ)
+            while True:
+                for chiave, _ in sel.select():
+                    if chiave.fileobj == 0:
+                        for r in comandi(): ch.comando(r)
+                    else:
+                        for m in c.ricevi(): ch.messaggio(m)
+                if not ch.attese or ch.canale: dici(ch.stato())
+        except Rifiuto as e:
+            print("Rifiutato:", e, file=sys.stderr, flush=True); dici({"stato": "rifiutato"}); attesa = 60
+        except (OSError, ValueError, KeyError) as e: dici({"stato": "chiuso"}); attesa = 5
+        finally:
+            if c:
+                try: sel.unregister(c.s)
+                except KeyError: pass
+                c.s.close()
+        pausa(attesa)
+
+azione = sys.argv[1] if len(sys.argv) == 2 or sys.argv[1:2] == ["configura"] and len(sys.argv) == 3 else ""
+if azione == "configura": configura(*sys.argv[2:])
+elif azione == "segui":
+    try: segui()
+    except (KeyboardInterrupt, BrokenPipeError): pass
+elif azione == "scollega":
+    if os.path.exists(ACCESSO): os.remove(ACCESSO)
+    print("Scollegato da questo PC. Per togliere anche il permesso: Discord > Impostazioni > App autorizzate.")
+else: sys.exit(__doc__)

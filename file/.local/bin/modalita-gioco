@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Quando si apre un gioco: ferma gli sfondi animati, accende la modalita' gioco
+di Impasto e il profilo energetico "performance". Alla chiusura rimette tutto.
+Gioco = finestra avviata da Steam, da gamescope o dalle cartelle in CARTELLE."""
+import json, os, re, select, signal, socket, subprocess, sys, threading, time
+
+CARTELLE = [os.path.expanduser("~/Giochi/")]
+CLASSI = re.compile(r"^(steam_app_\d+|gamescope)$")
+ESCLUSE = re.compile(r"^(steam|steamwebhelper|recomplauncher)$", re.I)
+ATTESA_FINE = 8  # secondi: alcuni giochi chiudono e riaprono la finestra
+STATO = os.path.expanduser("~/.local/state/modalita-gioco.json")
+IMPOSTAZIONI = os.path.expanduser("~/.local/state/quickshell/settings.json")
+
+def esegui(*c):
+    try:
+        return subprocess.run(c, capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print("errore:", c, e, flush=True)
+        return ""
+
+def e_gioco(f):
+    classe = f.get("class") or f.get("initialClass") or ""
+    if ESCLUSE.match(classe):
+        return False
+    if CLASSI.match(classe):
+        return True
+    pid = f.get("pid", 0)
+    if pid <= 0:
+        return False
+    try:
+        if os.readlink(f"/proc/{pid}/exe").startswith(tuple(CARTELLE)):
+            return True
+    except OSError:
+        pass
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as h:
+            return any(re.match(rb"SteamAppId=[1-9]", v) for v in h.read().split(b"\0"))
+    except OSError:
+        return False
+
+def gioco_aperto():
+    """Classe del gioco aperto, "" se nessuno, None se Hyprland non risponde."""
+    try:
+        finestre = json.loads(esegui("hyprctl", "clients", "-j"))
+    except ValueError:
+        return None
+    return next((f.get("class") or "gioco" for f in finestre if e_gioco(f)), "")
+
+profilo = None
+misura = []
+
+def sfondi_fermi():
+    """Immagine ferma sotto i video, tagliata come i video: ogni schermo tiene la sua parte."""
+    for schermo, nome in (("DP-3", "samsung"), ("HDMI-A-5", "benq")):
+        try:
+            conf = open(os.path.expanduser(f"~/.config/sfondi/{schermo}.conf")).read()
+        except OSError:
+            continue
+        foto = os.path.expanduser(f"~/.config/sfondi/wilds/{nome}.png")
+        if re.search(rf"^SCENA=.*/wilds/{nome}\s*$", conf, re.M) and os.path.exists(foto):
+            esegui("awww", "img", "-o", schermo, "--transition-type", "none", foto)
+
+def inizia(nome):
+    global profilo
+    print("gioco aperto:", nome, flush=True)
+    if not os.path.exists(STATO):
+        righe = esegui("systemctl", "--user", "list-units", "--plain", "--no-legend",
+                       "--state=active,activating", "sfondo@*").splitlines()
+        try:
+            gia = bool(json.load(open(IMPOSTAZIONI)).get("gameMode"))
+        except (OSError, ValueError):
+            gia = False
+        with open(STATO, "w") as h:
+            json.dump({"sfondi": [r.split()[0] for r in righe], "gameMode": gia}, h)
+    sfondi = json.load(open(STATO))["sfondi"]
+    sfondi_fermi()
+    if sfondi:
+        esegui("systemctl", "--user", "stop", *sfondi)
+    esegui("qs", "ipc", "call", "game", "set", "on")
+    try:
+        misura.append(subprocess.Popen([os.path.expanduser("~/.local/bin/misura-gioco"), "registra", nome]))
+    except OSError as e:
+        print("misura non avviata:", e, flush=True)
+    # il profilo resta attivo finche' vive questo processo
+    profilo = subprocess.Popen(["powerprofilesctl", "launch", "-p", "performance",
+                                "-r", "gioco", "--", "sleep", "infinity"], start_new_session=True)
+
+def finisci():
+    global profilo, schermo
+    schermo = None
+    while misura:
+        m = misura.pop(); m.terminate(); m.wait()
+    if profilo:
+        os.killpg(profilo.pid, signal.SIGTERM)
+        profilo.wait()
+        profilo = None
+    try:
+        s = json.load(open(STATO))
+    except (OSError, ValueError):
+        return
+    print("gioco chiuso: ripristino", flush=True)
+    if not s["gameMode"]:
+        esegui("qs", "ipc", "call", "game", "set", "off")
+    if s["sfondi"]:
+        esegui("systemctl", "--user", "start", "--no-block", *s["sfondi"])
+    os.remove(STATO)
+
+def mouse_in_alto():
+    """Il gioco tiene il mouse per se' e la barra non lo sente: guardo io se resta sul bordo alto dello schermo del gioco."""
+    quando, chiamato = None, False
+    while True:
+        time.sleep(0.15)
+        if not schermo: quando, chiamato = None, False; continue
+        try:
+            with socket.socket(socket.AF_UNIX) as c:
+                c.settimeout(1); c.connect(os.path.join(CARTELLA_HYPR, ".socket.sock")); c.send(b"cursorpos")
+                x, y = map(int, c.recv(64).split(b","))
+        except (OSError, ValueError): continue
+        sx, sy, largo = schermo
+        if not (sx <= x < sx+largo and sy <= y <= sy+1): quando, chiamato = None, False; continue
+        quando = quando or time.monotonic()
+        if not chiamato and time.monotonic()-quando >= 0.4:
+            chiamato = True; esegui("qs", "ipc", "call", "bar", "scendi")
+
+CARTELLA_HYPR = os.path.join(os.environ["XDG_RUNTIME_DIR"], "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"])
+schermo = None          # (x, y, larghezza) dello schermo col gioco, None se non si gioca
+
+def trova_schermo():
+    global schermo
+    try:
+        f = next(f for f in json.loads(esegui("hyprctl", "clients", "-j")) if e_gioco(f))
+        m = next(m for m in json.loads(esegui("hyprctl", "monitors", "-j")) if m["id"] == f["monitor"])
+        lato = m["height"] if m["transform"] % 2 else m["width"]
+        schermo = (m["x"], m["y"], int(lato/m["scale"]))
+    except (ValueError, StopIteration): schermo = None
+
+def main():
+    threading.Thread(target=mouse_in_alto, daemon=True).start()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "hypr",
+                           os.environ["HYPRLAND_INSTANCE_SIGNATURE"], ".socket2.sock"))
+    attivo, chiusura, resto = False, None, b""
+    try:
+        nome = gioco_aperto()
+        if nome:
+            inizia(nome); attivo = True; trova_schermo()
+        else:
+            finisci()  # avanzi di una sessione interrotta
+        while True:
+            t = None if chiusura is None else max(0, chiusura - time.monotonic())
+            if select.select([s], [], [], t)[0]:
+                dati = s.recv(65536)
+                if not dati:
+                    return
+                *righe, resto = (resto + dati).split(b"\n")
+                if not any(r.startswith((b"openwindow>>", b"closewindow>>")) for r in righe):
+                    continue
+            nome = gioco_aperto()
+            if nome is None:
+                continue
+            if nome:
+                chiusura = None
+                if not attivo:
+                    inizia(nome); attivo = True; trova_schermo()
+            elif attivo:
+                if chiusura is None:
+                    chiusura = time.monotonic() + ATTESA_FINE
+                elif time.monotonic() >= chiusura:
+                    finisci(); attivo, chiusura = False, None
+    finally:
+        finisci()
+
+main()

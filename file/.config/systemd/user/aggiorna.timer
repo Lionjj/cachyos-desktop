@@ -1,0 +1,9 @@
+[Unit]
+Description=Aggiornamenti: 10 minuti dopo l'accesso, poi ogni 2 ore (lo script lavora una volta al giorno)
+
+[Timer]
+OnStartupSec=10min
+OnUnitInactiveSec=2h
+
+[Install]
+WantedBy=timers.target

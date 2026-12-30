@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Cerca e installa gli aggiornamenti, poi controlla e ripara il desktop.
+  aggiorna              come lo lancia il timer: una volta al giorno, mai mentre si gioca
+  aggiorna adesso       subito, senza chiedere
+  aggiorna controlla    dice cosa farebbe e non cambia nulla
+  aggiorna ripara       solo controlli e riparazioni"""
+import fcntl, glob, json, os, re, shutil, subprocess, sys, time, urllib.request
+import xml.etree.ElementTree as ET
+H = os.path.expanduser("~"); S = H+"/.local/state/aggiornamenti"; IMP = H+"/impasto"
+os.makedirs(S, exist_ok=True); REP = S+"/ultimo.txt"; STATO = S+"/stato.json"
+MODO = sys.argv[1] if len(sys.argv) > 1 else "auto"
+if MODO not in ("auto", "adesso", "controlla", "ripara"): sys.exit(__doc__)
+DELICATI = re.compile(r"^(linux-cachyos.*|linux|linux-lts|nvidia.*|hyprland|mesa|systemd|grub|limine.*)$")
+SERVIZIO = "aggiornamento-sistema.service"
+righe, guasti, riparati = [], [], []
+def di(t): print(t, flush=True); righe.append(t)
+def run(*c, t=60, **k):
+    try: return subprocess.run(c, capture_output=True, text=True, timeout=t, **k)
+    except (OSError, subprocess.TimeoutExpired) as e: return subprocess.CompletedProcess(c, 124, "", str(e))
+def avvisa(titolo, testo, *azioni, urgente=False, attesa=600):
+    c = ["notify-send", "-a", "Aggiornamenti", "-i", "system-software-update"] + (["-u", "critical"] if urgente else [])
+    for a, n in azioni: c += ["-A", f"{a}={n}"]
+    return run(*c, titolo, testo, t=attesa if azioni else 10).stdout.strip()
+try: stato = json.load(open(STATO))
+except (OSError, ValueError): stato = {}
+def salva():
+    json.dump(stato, open(STATO+".tmp", "w")); os.replace(STATO+".tmp", STATO)
+def gioca(): return os.path.exists(H+"/.local/state/modalita-gioco.json")
+
+def falliti():
+    f = set()
+    for u in ([], ["--user"]):
+        f |= {r.split()[0] for r in run("systemctl", *u, "--failed", "--plain", "--no-legend").stdout.splitlines() if r.split()}
+    return f
+def pacchetti():
+    r = run("checkupdates", t=180)
+    if r.returncode not in (0, 2): di("Non riesco a controllare i pacchetti: "+(r.stderr.strip()[-200:] or "rete assente?")); return None
+    return [x.split()[0] for x in r.stdout.splitlines() if x.strip()]
+def notizie():
+    """Avvisi di Arch che chiedono un intervento a mano, non ancora mostrati."""
+    try:
+        q = urllib.request.Request("https://archlinux.org/feeds/news/", headers={"User-Agent": "news-check"})
+        v = [(i.findtext("guid") or i.findtext("link"), i.findtext("title") or "", i.findtext("description") or "") for i in ET.fromstring(urllib.request.urlopen(q, timeout=15).read()).iter("item")]
+    except Exception as e: di(f"Notizie di Arch non lette: {type(e).__name__}"); return []
+    viste = stato.get("notizie"); tutte = [g for g, _, _ in v]
+    nuove = [] if viste is None else [(g, t) for g, t, d in v if g not in viste and re.search(r"manual intervention|requires? (manual|user)|must be|before upgrad", t+" "+d, re.I)]
+    if not nuove: stato["notizie"] = tutte
+    stato["_tutte"] = tutte
+    return nuove
+
+def shell_viva(): return '"ok":true' in run("qs", "ipc", "call", "theme", "list", t=8).stdout
+def errori_hypr():
+    # Impasto prova un'opzione di un plugin non installato: non e' un guasto
+    return "\n".join(r for r in run("hyprctl", "configerrors").stdout.splitlines() if r.strip() and r.strip() != "ok" and "dynamic_cursors" not in r)
+def riavvia_shell(): return run(H+"/.local/bin/riavvia-shell", t=40).returncode == 0
+
+def aggiorna_impasto(prova=False):
+    g = lambda *a, t=60: run("git", "-C", IMP, *a, t=t)
+    if g("fetch", "--quiet", t=90).returncode: di("Impasto: controllo non riuscito"); return
+    prima, dopo = g("rev-parse", "HEAD").stdout.strip(), g("rev-parse", "@{upstream}").stdout.strip()
+    if not dopo or prima == dopo or g("merge-base", "--is-ancestor", dopo, "HEAD").returncode == 0: di("Impasto: gia' aggiornato"); return
+    if dopo == stato.get("impasto_scartata"): di("Impasto: la versione nuova aveva dato problemi, aspetto la prossima"); return
+    n = g("rev-list", "--count", f"{prima}..{dopo}").stdout.strip()
+    if prova: di(f"Impasto: {n} modifiche nuove da installare"); return
+    if g("status", "--porcelain").stdout.strip(): guasti.append("Impasto non aggiornato: ci sono modifiche locali in ~/impasto"); return
+    copia = S+"/copia-impasto"; shutil.rmtree(copia, ignore_errors=True)
+    for d in ("quickshell", "hypr"): shutil.copytree(f"{H}/.config/{d}", f"{copia}/{d}", symlinks=True)
+    P = H+"/.config/pet-valstrax/applica.sh"
+    run(H+"/.local/bin/riavvia-shell", "ferma"); os.environ["SHELL_FERMA"] = "1"
+    run(P, "annulla")
+    r = run(IMP+"/setup", "update", "--noconfirm", "--skip-packages", t=900, stdin=subprocess.DEVNULL)
+    open(S+"/impasto.log", "w").write(r.stdout+r.stderr)
+    run(H+"/.local/bin/riavvia-shell", "ferma")   # setup puo' averla riaccesa
+    p = run(P)
+    if p.returncode: guasti.append("Alcune personalizzazioni vanno riadattate al nuovo Impasto: "+(p.stderr or p.stdout).strip()[-200:])
+    if r.returncode == 0 and riavvia_shell() and not errori_hypr():
+        di(f"Impasto: aggiornato ({n} modifiche)"); return
+    # non parte: torno alla versione di prima
+    g("checkout", "--quiet", "-B", g("rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), prima)
+    run(H+"/.local/bin/riavvia-shell", "ferma"); run(P, "annulla"); run(IMP+"/setup", "install", "--noconfirm", "--skip-packages", t=900, stdin=subprocess.DEVNULL)
+    run(H+"/.local/bin/riavvia-shell", "ferma")
+    for d in ("quickshell", "hypr"): shutil.copytree(f"{copia}/{d}", f"{H}/.config/{d}", symlinks=True, dirs_exist_ok=True)
+    stato["impasto_scartata"] = dopo
+    (riparati if riavvia_shell() else guasti).append("La nuova versione di Impasto non partiva: rimessa quella di prima")
+
+def ripara(prima=frozenset()):
+    if not shell_viva():
+        (riparati if riavvia_shell() else guasti).append("Barra e widget erano fermi: riavviati" if shell_viva() else "Barra e widget non ripartono")
+    if not os.path.exists(H+"/.config/quickshell/components/pets/PetValstrax.qml"):
+        os.environ.pop("SHELL_FERMA", None)
+        r = run(H+"/.config/pet-valstrax/applica.sh"); (guasti if r.returncode else riparati).append("Personalizzazioni di Impasto rimesse")
+    e = errori_hypr()
+    if e: guasti.append("Hyprland segnala errori: "+e[:300])
+    if not gioca():
+        for u in ("sfondo@DP-3", "sfondo@HDMI-A-5", "modalita-gioco"):
+            if run("systemctl", "--user", "is-active", u).stdout.strip() != "active":
+                run("systemctl", "--user", "reset-failed", u); run("systemctl", "--user", "restart", u, t=60); time.sleep(3)
+                ok = run("systemctl", "--user", "is-active", u).stdout.strip() == "active"
+                (riparati if ok else guasti).append(f"{u} era fermo: "+("riavviato" if ok else "non riparte"))
+    for b in ("/usr/bin/frame-tools", "/usr/lib/frame-rust/frame-rust", *glob.glob("/usr/bin/recomplauncher")):
+        m = [x.split()[0] for x in run("ldd", b).stdout.splitlines() if "not found" in x]
+        if m: guasti.append(f"{os.path.basename(b)} va aggiornato a mano, mancano: "+", ".join(m))
+    for u in sorted(falliti()-set(prima)): guasti.append("Servizio non riuscito: "+u)
+    pn = [x for x in run("pacdiff", "-o").stdout.splitlines() if x.strip()]
+    if pn and pn != stato.get("pacnew"): di("File di configurazione nuovi da valutare: "+", ".join(pn)); stato["pacnew"] = pn
+
+def serve_riavvio(): return not os.path.isdir("/usr/lib/modules/"+os.uname().release) or "mismatch" in (lambda r: r.stdout+r.stderr)(run("nvidia-smi"))
+
+def main():
+    lock = open(S+"/lock", "w")
+    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError: sys.exit("Un aggiornamento e' gia' in corso")
+    if MODO == "auto" and (gioca() or time.time()-stato.get("fatto", 0) < 20*3600): return
+    di(time.strftime("Aggiornamenti del %d/%m/%Y, %H:%M")); prima = falliti(); lista = []
+    if MODO != "ripara":
+        lista = pacchetti()
+        if lista is None: 
+            if MODO != "auto": sys.exit(1)
+            return
+        di(f"Pacchetti da aggiornare: {len(lista)}"+(" ("+", ".join(lista[:12])+(", ..." if len(lista) > 12 else "")+")" if lista else ""))
+        nuove, delicati = notizie(), [p for p in lista if DELICATI.match(p)]
+        if nuove: di("Avvisi di Arch: "+"; ".join(t for _, t in nuove))
+        if delicati: di("Parti delicate, richiedono un riavvio: "+", ".join(delicati[:8]))
+        pronto = run("systemctl", "cat", SERVIZIO).returncode == 0
+        if MODO == "controlla":
+            if not pronto: di("Manca il permesso: sudo ~/.config/aggiornamenti/installa.sh")
+            aggiorna_impasto(prova=True); return
+        if lista and not pronto and MODO == "auto":
+            avvisa("Aggiornamenti in attesa", "Per attivarli scrivi in Kitty: sudo ~/.config/aggiornamenti/installa.sh"); lista = []
+        if lista and not pronto:
+            guasti.append("Per installare serve una volta sola: sudo ~/.config/aggiornamenti/installa.sh")
+        elif lista:
+            if MODO == "auto" and (nuove or delicati):
+                testo = ("Avviso di Arch: "+nuove[0][1] if nuove else "Ci sono parti delicate ("+", ".join(delicati[:3])+"). Poi servira' un riavvio.")
+                if avvisa(f"{len(lista)} aggiornamenti pronti", testo, ("si", "Installa ora"), ("no", "Più tardi")) != "si": salva(); return
+                if gioca(): return
+            else: avvisa("Aggiornamenti", f"Installo {len(lista)} pacchetti: non spegnere il PC")
+            r = run("systemctl", "start", SERVIZIO, t=7200)
+            log = run("journalctl", "-u", SERVIZIO, "--since", "-2h", "-o", "cat", "--no-pager").stdout
+            open(S+"/pacman.log", "w").write(log)
+            if r.returncode: guasti.append("Installazione non riuscita: "+" | ".join([x for x in log.splitlines() if "error" in x.lower()][-3:] or [r.stderr.strip()[-200:]]))
+            else: di("Pacchetti installati"); stato["notizie"] = stato.get("_tutte", stato.get("notizie"))
+        aggiorna_impasto()
+    ripara(prima); riavvio = serve_riavvio()
+    for t in riparati: di("Riparato: "+t)
+    for t in guasti: di("Da sistemare: "+t)
+    if riavvio: di("Serve un riavvio per completare")
+    if not (guasti or riparati or riavvio): di("Tutto a posto")
+    stato.pop("_tutte", None)
+    if MODO != "ripara": stato["fatto"] = time.time()
+    salva(); open(REP, "w").write("\n".join(righe)+"\n")
+    if guasti:
+        if avvisa("Qualcosa va sistemato", guasti[0][:200], ("claude", "Chiedi a Claude"), ("vedi", "Vedi il resoconto"), urgente=True) == "claude":
+            apri = [H+"/.local/bin/claude", f"Leggi {S}/ultimo.txt, {S}/pacman.log e {S}/impasto.log: sono i resoconti dell'ultimo aggiornamento. Trova la causa dei problemi 'Da sistemare', spiegamela in italiano semplice e proponi la correzione prima di applicarla."]
+        else: apri = None
+        if apri: run("systemd-run", "--user", "--collect", "kitty", *apri)
+    elif riavvio: avvisa("Aggiornamenti installati", "Riavvia il PC quando ti è comodo, prima di giocare.")
+    elif lista or riparati: avvisa("Aggiornamenti completati", righe[-1])
+if __name__ == "__main__": main()

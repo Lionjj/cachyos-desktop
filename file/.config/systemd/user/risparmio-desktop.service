@@ -1,0 +1,12 @@
+[Unit]
+Description=Congela gli sfondi coperti e fa seguire lo schermo ai LED solo a schermo intero
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/risparmio-desktop
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

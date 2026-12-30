@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""salva "cosa e' cambiato"   raccoglie i file di elenco.txt, controlla che non ci sia nulla di privato, fa commit e push
+salva                       raccoglie e controlla soltanto, mostrando le differenze"""
+import getpass, glob, json, os, re, shutil, socket, subprocess, sys
+R = os.path.dirname(os.path.realpath(__file__)); H = os.path.expanduser("~"); IO = getpass.getuser(); D = R+"/file"
+# Impostazioni di Impasto che riguardano l'aspetto; le altre (nome, luogo, calendari, schermi...) restano sul PC
+ASPETTO = """animationPreset barAutohide barHeight barLeft barMargin barRight barShadow barSideMargin barSides barStyle chipFigure chipHover chipShape
+clockFormat desktopGround desktopTheme dockAlignment dockAutohide dockEdge dockGround dockIconSize islandActivities islandAttached islandSpectrum
+islandSummary lockBlur lockClock lockMusic lockMusicGround mediaCover motionCurve osdStyle screenCorners surfaceStyle terminalGround
+widgetShadow windowGlass windowShadow workspaceNumbers workspaceStyle centreBlocks centreColumns centreRows centreTop""".split()
+git = lambda *a, **k: subprocess.run(["git", "-C", R, *a], text=True, **k)
+
+def scrivi(dest, dati, modo=0o644):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "wb") as f: f.write(dati)
+    os.chmod(dest, modo)
+
+def raccogli():
+    shutil.rmtree(D, ignore_errors=True)
+    for riga in open(R+"/elenco.txt"):
+        riga = riga.strip()
+        if not riga or riga[0] == "#": continue
+        trovati = [p for p in glob.glob(f"{H}/{riga}", include_hidden=True) if os.path.isfile(p)]
+        if not trovati: print("Non trovato:", riga)
+        for p in trovati:
+            b = open(p, "rb").read()
+            if b"\0" not in b[:4096]:         # nei testi il nome utente diventa un segnaposto, che installa.sh riempie
+                b = re.sub(rf"\b{re.escape(IO)}\b", "@UTENTE@", b.decode()).encode()
+            scrivi(D+p[len(H):], b, 0o755 if os.access(p, os.X_OK) else 0o644)
+    try: s = json.load(open(H+"/.local/state/quickshell/settings.json"))
+    except FileNotFoundError: return
+    scrivi(R+"/impostazioni-impasto.json", (json.dumps({k: s[k] for k in ASPETTO if k in s}, indent=2, ensure_ascii=False)+"\n").encode())
+
+def segreti():
+    """Valori veri presenti su questo PC, cercati alla lettera."""
+    v = {IO, socket.gethostname()}
+    for a in (["git", "config", "--global", "user.email"], ["gh", "auth", "token"]):
+        try: v.add(subprocess.run(a, capture_output=True, text=True).stdout.strip())
+        except FileNotFoundError: pass
+    try: v |= {str(x) for k, x in json.load(open(H+"/.config/discord-notch/accesso.json")).items() if k != "scade"}
+    except FileNotFoundError: pass
+    return {x for x in v if len(x) > 3}
+
+FORME = {"email": r"[\w.+-]+@[\w-]+\.(?:com|it|net|org|eu)\b", "indirizzo Bluetooth o di rete": r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b",
+    "IP locale": r"\b(?:192\.168|10\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d+\.\d+\b", "gettone": r"\b(?:gh[pousr]_\w{20,}|github_pat_\w+|sk-[\w-]{20,}|xox[abp]-\S+)",
+    "chiave privata": r"BEGIN [A-Z ]*PRIVATE KEY", "ID utente Steam o Discord": r"\b(?:7656119\d{10}|userdata/\d+)\b"}
+
+def controlla():
+    guai, noti = [], segreti()
+    for p in git("ls-files", "-co", "--exclude-standard", "-z", capture_output=True).stdout.split("\0"):
+        f = f"{R}/{p}"
+        if not p or not os.path.isfile(f): continue
+        if p.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4")) and not p.startswith("schermate/"): guai.append(f"{p}: immagine o video")
+        b = open(f, "rb").read()
+        if b"\0" in b[:4096]: continue
+        for n, riga in enumerate(b.decode(errors="ignore").splitlines(), 1):
+            if any(re.search(rf"(?<!\w){re.escape(x)}(?!\w)", riga) for x in noti): guai.append(f"{p}:{n}: dato personale o chiave")   # mai stampare il valore
+            guai += [f"{p}:{n}: {nome}" for nome, forma in FORME.items() if re.search(forma, riga)]
+    return guai
+
+raccogli()
+if guai := controlla(): sys.exit("FERMO, non pubblico nulla:\n  "+"\n  ".join(guai))
+git("add", "-A"); git("--no-pager", "diff", "--cached", "--stat")
+if len(sys.argv) < 2: git("reset", "-q", stderr=subprocess.DEVNULL); sys.exit("Controllo superato. Per pubblicare: salva \"cosa e' cambiato\"")
+if git("diff", "--cached", "--quiet").returncode == 0: sys.exit("Niente di nuovo da salvare.")
+if git("commit", "-qm", sys.argv[1], *(["-m", sys.argv[2]] if len(sys.argv) > 2 else [])).returncode or git("push", "-q").returncode: sys.exit("Commit o push non riuscito.")
+print("Salvato e pubblicato.")

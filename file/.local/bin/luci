@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""luci            accende i LED con i colori del desktop; con giochi e video a schermo intero la striscia segue lo schermo
+luci aggiorna   riapplica i colori senza cambiare modo (quando cambia la tavolozza)
+luci fissi      la striscia tiene sempre i colori del desktop: 60% viola, 30% lilla, 10% arancione
+luci spegni     li spegne          luci stato   mostra i dispositivi trovati
+luci prova      quattro colori sulla striscia, per capire quale tratto sta su quale lato
+luci lampo notifica|entrato|urgente   lampeggia la tastiera (lo chiama la barra)
+luci segui, luci pompa   usati da luci-schermo.service e luci-pompa.service
+Colori e disposizione in ~/.config/luci/luci.json (facoltativo). Di pompa e ventole si cambiano solo le luci, mai le velocita'."""
+import colorsys, fcntl, glob, json, os, select, signal, subprocess, sys, time
+CONF = {"base": "#7a14ff", "secondo": "#a850ff", "accento": "#ff5a00",   # piu' saturi che a schermo: sui LED i toni chiari diventano bianchi
+        "uscita_striscia": 1, "led_striscia": 84,   # uscita: 0 la prima del controller, 1 la seconda
+        "luminosita_tastiera": 255, "lampi": True,   # lampi: la tastiera lampeggia per notifiche e ingressi in chiamata
+        # striscia che segue lo schermo. tratti: [lato, quanti LED, al contrario?] nell'ordine del cavo
+        "schermo": "DP-3", "foto": 15, "luminosita": 1.3, "vivacita": 1.35, "morbidezza": 0.12,
+        "tratti": [["sinistra", 15, True], ["alto", 27, False], ["destra", 15, False], ["basso", 27, True]]}
+try: CONF.update(json.load(open(os.path.expanduser("~/.local/state/colori-desktop.json")))["led"])   # dalla tavolozza del desktop
+except (OSError, ValueError, KeyError): pass
+try: CONF.update(json.load(open(os.path.expanduser("~/.config/luci/luci.json"))))
+except FileNotFoundError: pass
+rgb = lambda h: tuple(int(h[i:i+2], 16) for i in (1, 3, 5))
+
+def trova(ident, descrittore=""):
+    """hidraw del dispositivo USB vendor:product, riconoscendo l'interfaccia dall'inizio del descrittore."""
+    for d in sorted(glob.glob("/sys/class/hidraw/hidraw*/device")):
+        if ident in open(d+"/uevent").read() and open(d+"/report_descriptor", "rb").read().hex().startswith(descrittore):
+            return "/dev/"+d.split("/")[4]
+
+def invia(f, lunghezza, *b):
+    while select.select([f], [], [], 0)[0]: os.read(f, 64)
+    os.write(f, bytes([0, *b]).ljust(lunghezza+1, b"\0"))
+    if not select.select([f], [], [], 1)[0]: raise OSError("non risponde")
+    risposta = os.read(f, 64)
+    if lunghezza == 64 and risposta[0]: raise OSError(f"comando {b[0]:#x} rifiutato")   # LS100: 0x12 = troppi LED
+    return risposta
+
+def striscia(spente):
+    """Corsair LS100: effetto fisso tenuto dal dispositivo, a tratti (inizio, quanti, colore)."""
+    n = CONF["led_striscia"]; a, b = round(n*.6), round(n*.3)
+    tratti = [(0, a, "base"), (a, b, "secondo"), (a+b, n-a-b, "accento")]
+    f = os.open(trova("00001B1C:00000C1E"), os.O_RDWR)
+    try:
+        for c in (0, 1):
+            invia(f, 64, 0x37, c); invia(f, 64, 0x34, c); invia(f, 64, 0x38, c, 1)
+            for inizio, quanti, nome in tratti:
+                invia(f, 64, 0x35, c, inizio, quanti, 4, 1, 0, 0, 0, *((0, 0, 0) if spente else rgb(CONF[nome])))
+        invia(f, 64, 0x33, 0xFF)
+    finally: os.close(f)
+
+SERVIZIO = "luci-schermo.service"
+COLONNE, RIGHE = 32, 18                     # come in bordi.c
+LATI = {"alto": (0, COLONNE), "destra": (COLONNE, RIGHE), "basso": (COLONNE+RIGHE, COLONNE), "sinistra": (2*COLONNE+RIGHE, RIGHE)}
+
+def diretta(f, colori):
+    """Un colore per LED, deciso dal PC."""
+    for canale in range(3):
+        for i in range(0, len(colori), 50):
+            pezzo = colori[i:i+50]; invia(f, 64, 0x32, CONF["uscita_striscia"], i, len(pezzo), canale, *(c[canale] for c in pezzo))
+    invia(f, 64, 0x33, 0xFF)
+
+def mappa():
+    """Per ogni LED, i due punti del bordo tra cui sta e quanto pesa il secondo."""
+    m = []
+    for lato, quanti, contrario in CONF["tratti"]:
+        inizio, punti = LATI[lato]
+        for i in range(quanti):
+            x = (i+.5)/quanti; x = (1-x if contrario else x)*punti-.5; x = min(max(x, 0), punti-1); a = int(x)
+            m.append((inizio+a, inizio+min(a+1, punti-1), x-a))
+    return m
+
+LINEARE = [(i/255)**2.2 for i in range(256)]   # lo schermo e' in gamma, i LED no
+def luce(r, g, b):
+    r, g, b = LINEARE[r], LINEARE[g], LINEARE[b]; grigio = .3*r+.59*g+.11*b; v, l = CONF["vivacita"], 255*CONF["luminosita"]
+    c = [max(0, grigio+(x-grigio)*v)*l for x in (r, g, b)]; troppo = max(c)/255
+    return [x/troppo for x in c] if troppo > 1 else c
+
+def segui():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    m = next((m for m in json.loads(subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True).stdout) if m["name"] == CONF["schermo"]), None)
+    if not m: sys.exit("schermo spento o scollegato")
+    l, a = m["width"]/m["scale"], m["height"]/m["scale"]
+    if m["transform"] % 2: l, a = a, l
+    p = subprocess.Popen([os.path.expanduser("~/.config/luci/bordi"), CONF["schermo"], str(int(l)), str(int(a)), str(CONF["foto"])], stdout=subprocess.PIPE, bufsize=0)
+    f = os.open(trova("00001B1C:00000C1E"), os.O_RDWR); punti = mappa(); ora = [[0.]*3 for _ in punti]; meta = [[0.]*3 for _ in punti]
+    byte = 3*2*(COLONNE+RIGHE); resto = b""; ultimo = scritto = 0; mandati = None
+    sonno = lambda: time.clock_gettime(time.CLOCK_BOOTTIME)-time.monotonic()
+    dormito, passo = sonno(), 1/CONF["foto"]
+    def prendi():
+        for c in (0, 1): invia(f, 64, 0x37, c); invia(f, 64, 0x38, c, 2); invia(f, 64, 0x39, c, 100)
+    prendi()
+    try:
+        while True:
+            fermo = mandati is not None and max(abs(x-y) for u, v in zip(ora, meta) for x, y in zip(u, v)) < .6
+            if select.select([p.stdout], [], [], 4 if fermo else max(0, ultimo+passo-time.monotonic()))[0]:
+                pezzo = os.read(p.stdout.fileno(), byte*4)
+                if not pezzo: sys.exit("lettura dello schermo interrotta")
+                resto += pezzo
+                if len(resto) >= byte:
+                    intere = len(resto)//byte; foto = resto[(intere-1)*byte:intere*byte]; resto = resto[intere*byte:]
+                    c = [luce(*foto[i:i+3]) for i in range(0, byte, 3)]
+                    meta = [[x+(y-x)*t for x, y in zip(c[i], c[j])] for i, j, t in punti]
+                if not fermo and time.monotonic() < ultimo+passo: continue
+            if sonno()-dormito > 2:                 # il PC ha dormito: i dispositivi hanno perso i colori
+                dormito = sonno(); prendi(); tastiera(False); scheda(False); mandati = None
+            t = time.monotonic(); k = 1-2.718**(-min(t-ultimo, .2)/CONF["morbidezza"]); ultimo = t
+            ora = [[x+(y-x)*k for x, y in zip(u, v)] for u, v in zip(ora, meta)]
+            nuovi = [tuple(int(x+.5) for x in u) for u in ora]
+            if nuovi != mandati or t-scritto > 3: diretta(f, nuovi); mandati, scritto = nuovi, t
+    finally: p.kill(); os.close(f); striscia(False)   # torna ai colori del desktop
+
+SPENTE = os.environ.get("XDG_RUNTIME_DIR", "/tmp")+"/luci-spente"
+def pompa():
+    """Corsair Commander CORE: 29 LED sulla pompa (lilla), poi le ventole (viola).
+    Nella modalita' che serve per le luci la curva delle ventole salvata nel dispositivo resta attiva (provato sotto carico).
+    A ogni giro si controllano pompa e liquido: se qualcosa non va, il dispositivo torna da solo e le luci si staccano."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    f = os.open(trova("00001B1C:00000C1C", "0642ff0901"), os.O_RDWR); D = 96
+    def cmd(c, dati=b""):
+        while select.select([f], [], [], 0)[0]: os.read(f, 2048)
+        os.write(f, (bytes([0, 8, *c])+dati).ljust(D+1, b"\0")); fine = time.monotonic()+1
+        while time.monotonic() < fine:
+            if select.select([f], [], [], .5)[0] and (r := os.read(f, 2048))[0] == 0: return r[3:]
+        raise OSError("il Commander CORE non risponde")
+    def leggi(cosa):
+        cmd([5, 1, 0]); cmd([0x0d, 0, cosa]); r = cmd([8, 0]); cmd([5, 1, 0]); return r
+    def scrivi(dati):
+        cmd([5, 1, 0]); cmd([0x0d, 0, 0x22]); n = len(dati)+2; i = D-9
+        cmd([6, 0], bytes([n & 255, n >> 8, 0, 0, 0x12, 0])+dati[:i])
+        while i < len(dati): cmd([7, 0], dati[i:i+D-3]); i += D-3
+        cmd([5, 1, 0])
+    nero = os.path.exists(SPENTE); c = lambda n: bytes(3) if nero else bytes(rgb(CONF[n]))
+    dati, male = c("secondo")*29+c("base")*204, 0
+    try:
+        while True:
+            cmd([1, 3, 0, 2]); scrivi(dati)
+            g, t = leggi(0x17), leggi(0x21); giri, acqua = int.from_bytes(g[3:5], "little"), int.from_bytes(t[4:6], "little")/10
+            male = male+1 if giri < 1500 or acqua > 45 else 0
+            if male >= 2:
+                subprocess.run(["notify-send", "-u", "critical", "Raffreddamento da controllare", f"Pompa a {giri} giri, liquido a {acqua} gradi. Luci della pompa staccate."])
+                sys.exit(3)
+            time.sleep(5)
+    finally:
+        try: cmd([1, 3, 0, 1])              # restituisce tutto al dispositivo
+        finally: os.close(f)
+
+def tastiera(spente):
+    """Keychron Q2, protocollo VIA: colore fisso."""
+    r, g, b = rgb(CONF["secondo"]); h, s, _ = colorsys.rgb_to_hsv(r/255, g/255, b/255)
+    f = os.open(trova("00003434:00000110", "0660ff"), os.O_RDWR)
+    try:
+        invia(f, 32, 7, 0x81, 1); invia(f, 32, 7, 0x83, round(h*255), max(round(s*255), 220))
+        invia(f, 32, 7, 0x80, 0 if spente else CONF["luminosita_tastiera"])
+    finally: os.close(f)
+
+LAMPI = {"notifica": ("#ff5a00", 2), "entrato": ("#00ff40", 1), "urgente": ("#ff0000", 4)}
+def lampo(quale):
+    """Lampi brevi, poi torna il colore di prima. Non scrive nella memoria della tastiera."""
+    if not CONF["lampi"] or os.path.exists(SPENTE): return
+    chiuso = open(os.environ.get("XDG_RUNTIME_DIR", "/tmp")+"/luci-lampo", "w")
+    try: fcntl.flock(chiuso, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError: return               # ne sta gia' facendo uno
+    colore, volte = LAMPI[quale]; normale = CONF["secondo"]
+    try:
+        for i in range(volte):
+            if i: time.sleep(.15)
+            CONF["secondo"] = colore; tastiera(False); time.sleep(.3 if volte > 1 else .7)
+            CONF["secondo"] = normale; tastiera(False)
+    finally: CONF["secondo"] = normale; tastiera(False)
+
+def scheda(spente):
+    """Scheda madre MSI, tramite OpenRGB (in ~/.config/OpenRGB e' attivo solo questo dispositivo)."""
+    c = "000000" if spente else CONF["base"].lstrip("#")
+    r = subprocess.run(["openrgb", "--noautoconnect", "-d", "MSI", "-m", "static", "-c", c], capture_output=True, text=True, timeout=40,
+                       env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    if r.returncode or "not found" in (r.stdout+r.stderr).lower(): raise OSError((r.stdout+r.stderr).strip()[-200:])
+
+def servizio(cosa, quale=SERVIZIO): return subprocess.run(["systemctl", "--user", cosa, quale], capture_output=True).returncode == 0
+
+comando = (sys.argv[1:] or ["accendi"])[0]
+if comando == "lampo" and sys.argv[2:3] and sys.argv[2] in LAMPI: lampo(sys.argv[2]); sys.exit()
+if len(sys.argv) > 2 or comando not in ("accendi", "fissi", "spegni", "stato", "prova", "segui", "pompa", "aggiorna"): sys.exit(__doc__)
+FISSA = os.path.expanduser("~/.local/state/luci-fissa")   # letto da risparmio-desktop, che accende e spegne l'inseguimento
+if comando == "aggiorna": comando = "spegni" if os.path.exists(SPENTE) else "fissi" if os.path.exists(FISSA) else "accendi"
+if comando == "segui": segui()
+if comando == "pompa": pompa()
+if comando == "stato":
+    print("striscia:", trova("00001B1C:00000C1E"), " tastiera:", trova("00003434:00000110", "0660ff"), " scheda madre:", trova("00001462:00007D42"))
+    sys.exit("la striscia segue lo schermo "+CONF["schermo"] if servizio("is-active") else "la striscia ha i colori del desktop"+(" (sempre)" if os.path.exists(os.path.expanduser("~/.local/state/luci-fissa")) else ", segue i giochi e i video a schermo intero"))
+servizio("stop")
+if comando == "prova":
+    f = os.open(trova("00001B1C:00000C1E"), os.O_RDWR); colori = []
+    for c in (0, 1): invia(f, 64, 0x37, c); invia(f, 64, 0x38, c, 2)
+    for (_, n, _), c in zip(CONF["tratti"], ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 200, 0))): colori += [(255, 255, 255)]*3+[c]*(n-3)
+    print("Dall'inizio del cavo: rosso, verde, blu, giallo. In ogni tratto i primi 3 LED sono bianchi. Dieci minuti (o Ctrl+C), poi tornano i colori del desktop.")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        for _ in range(200): diretta(f, colori); time.sleep(3)
+    except KeyboardInterrupt: pass
+    finally: os.close(f); striscia(False)
+    sys.exit()
+def raffreddamento(spente):
+    if spente: open(SPENTE, "w").close()
+    elif os.path.exists(SPENTE): os.remove(SPENTE)
+    if not servizio("restart", "luci-pompa.service"): raise OSError("il servizio non parte: journalctl --user -u luci-pompa")
+if comando == "accendi":
+    if os.path.exists(FISSA): os.remove(FISSA)
+else: open(FISSA, "w").close()
+guai = 0
+for nome, fai in {"striscia dietro lo schermo": striscia, "tastiera": tastiera, "scheda madre": scheda, "pompa e ventole": raffreddamento}.items():
+    try: fai(comando == "spegni"); print("ok ", nome)
+    except (OSError, TypeError, subprocess.TimeoutExpired) as e: guai = 1; print("NO ", nome+":", "non trovata" if isinstance(e, TypeError) else e)
+sys.exit(guai)

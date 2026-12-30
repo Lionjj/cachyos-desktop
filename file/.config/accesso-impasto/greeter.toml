@@ -1,0 +1,55 @@
+# Schermata di accesso coordinata con Impasto
+
+[user]
+default = "@UTENTE@"
+
+[appearance]
+scheme = "Synced"
+theme_mode = "dark"
+hide_logo = true
+scheme_selector_position = "hidden"
+power_buttons_position = "bottom-right"
+corner_radius_scale = 1.0
+font_family = "Inter"
+
+[appearance.palette]
+primary = "#a98bfa"
+on_primary = "#1c1024"
+secondary = "#f08a3c"
+on_secondary = "#1c1024"
+tertiary = "#f7c873"
+on_tertiary = "#1a1424"
+error = "#f2788f"
+on_error = "#1a1424"
+surface = "#1a1424"
+on_surface = "#f6ecf4"
+surface_variant = "#241c33"
+on_surface_variant = "#b8a8c8"
+outline = "#4a3c63"
+shadow = "#000000"
+hover = "#352a49"
+on_hover = "#f6ecf4"
+
+[appearance.wallpaper]
+path = "/var/lib/noctalia-greeter/wilds-samsung.png"
+fill_mode = "crop"
+
+[appearance.wallpapers.HDMI-A-5]
+path = "/var/lib/noctalia-greeter/wilds-benq.png"
+fill_mode = "crop"
+
+[clock]
+position = "above-panel"
+time_format = "{:%H:%M}"
+time_font_size = 72
+date_font_size = 18
+
+[output]
+layout = "HDMI-A-5:0,0; DP-3:720,0"
+transforms = "HDMI-A-5:90; DP-3:normal"
+scales = "HDMI-A-5:1.5; DP-3:1.25"
+
+[cursor]
+theme = "Bibata-Modern-Ice"
+size = 24
+path = "/var/lib/noctalia-greeter/icons:/usr/share/icons"

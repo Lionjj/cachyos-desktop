@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Registra cosa succede al PC mentre si gioca e spiega gli scatti.
+misura-gioco registra NOME   (lo avvia modalita-gioco, si ferma da solo a gioco chiuso)
+misura-gioco rapporto [file] rilegge l'ultima partita
+Con l'opzione di avvio Steam  MANGOHUD=1 %command%  si aggiunge il tempo di ogni fotogramma."""
+import csv, glob, json, os, re, signal, statistics, subprocess, sys, time
+D = os.path.expanduser("~/.local/state/misura-gioco"); FOTO = D+"/fotogrammi"
+CAMPI = ["memory.used", "memory.total", "utilization.gpu", "clocks.gr", "temperature.gpu", "power.draw",
+         "pcie.link.gen.current", "clocks_event_reasons.active"]
+COLONNE = ["ora"]+CAMPI+["psi_cpu", "psi_io", "psi_mem", "ram_libera_mb"]
+
+def pressione(cosa):                                  # microsecondi totali di attesa
+    return int(re.search(r"some .*total=(\d+)", open(f"/proc/pressure/{cosa}").read())[1])
+
+ADESSO = os.environ.get("XDG_RUNTIME_DIR", "/tmp")+"/gioco.json"     # letto dal notch ogni secondo
+def fps_ora():
+    """Fotogrammi dell'ultimo secondo dal registro di MangoHud, None se non sta registrando."""
+    f = max((f for f in glob.glob(FOTO+"/*.csv") if not f.endswith("_summary.csv")), key=os.path.getmtime, default=None)
+    if not f or time.time()-os.path.getmtime(f) > 4: return None
+    with open(f, "rb") as h:
+        h.seek(max(0, os.path.getsize(f)-60000)); righe = h.read().decode(errors="replace").splitlines()[1:-1]
+    somma = n = 0
+    for r in reversed(righe):
+        c = r.split(",")
+        if len(c) < 3 or not (ms := num(c[1])): break
+        somma += ms; n += 1
+        if somma >= 1000: break
+    return round(1000*n/somma) if somma > 200 else None
+
+def gradi_cpu():
+    for d in glob.glob("/sys/class/hwmon/*"):
+        if open(d+"/name").read().strip() == "coretemp": return int(open(d+"/temp1_input").read())//1000
+    return 0
+
+def adesso(v):
+    d = {"ora": time.time(), "fps": fps_ora(), "gpu": num(v[2]), "gradiGpu": num(v[4]), "gradiCpu": gradi_cpu(),
+         "video": num(v[0])/1024, "videoTotale": num(v[1])/1024}
+    with open(ADESSO+".tmp", "w") as h: json.dump(d, h)
+    os.replace(ADESSO+".tmp", ADESSO)
+
+def registra(nome):
+    os.makedirs(FOTO, exist_ok=True)
+    percorso = f"{D}/{time.strftime('%Y-%m-%d_%H-%M-%S')}_{re.sub(r'[^A-Za-z0-9_-]', '_', nome)}.csv"
+    smi = subprocess.Popen(["nvidia-smi", "--query-gpu="+",".join(CAMPI), "--format=csv,noheader,nounits", "-lms", "1000"],
+                           stdout=subprocess.PIPE, text=True)
+    signal.signal(signal.SIGTERM, lambda *_: smi.terminate())
+    prima = [pressione(c) for c in ("cpu", "io", "memory")]
+    with open(percorso, "w", buffering=1) as h:
+        w = csv.writer(h); w.writerow(COLONNE)
+        for riga in smi.stdout:
+            v = [x.strip() for x in riga.split(",")]
+            if len(v) != len(CAMPI): continue
+            ora = [pressione(c) for c in ("cpu", "io", "memory")]
+            ram = int(re.search(r"MemAvailable:\s+(\d+)", open("/proc/meminfo").read())[1])//1024
+            w.writerow([round(time.time(), 1)]+v+[round((a-b)/1e4, 1) for a, b in zip(ora, prima)]+[ram]); prima = ora
+            try: adesso(v)
+            except (OSError, ValueError) as e: print("notch:", e, file=sys.stderr)
+    if os.path.exists(ADESSO): os.remove(ADESSO)
+    vecchi = sorted(glob.glob(D+"/*.csv"))[:-15]+sorted(glob.glob(FOTO+"/*.csv"), key=os.path.getmtime)[:-15]
+    for f in vecchi: os.remove(f)
+    testo = rapporto(percorso)
+    open(D+"/ultimo.txt", "w").write(testo+"\n")
+
+def num(x):
+    try: return float(x)
+    except ValueError: return 0.0
+
+def fotogrammi(inizio, fine):
+    """[(ora, ms)] dal registro di MangoHud di questa partita."""
+    for f in sorted(glob.glob(FOTO+"/*.csv"), key=os.path.getmtime, reverse=True):
+        if f.endswith("_summary.csv") or not inizio-30 <= os.path.getmtime(f) <= fine+60: continue
+        righe = list(csv.reader(open(f, errors="replace")))
+        i = next((n for n, r in enumerate(righe) if "frametime" in r and "elapsed" in r), None)
+        if i is None: continue
+        ft, el = righe[i].index("frametime"), righe[i].index("elapsed")
+        dati = [(num(r[el])/1e9, num(r[ft])) for r in righe[i+1:] if len(r) > max(ft, el)]
+        if dati:
+            base = os.path.getmtime(f)-dati[-1][0]
+            return [(base+t, ms) for t, ms in dati if 0 < ms < 60000]
+    return []
+
+def rapporto(percorso):
+    r = [{k: num(v) for k, v in x.items() if v is not None} for x in csv.DictReader(open(percorso))]
+    if len(r) < 30: return f"Partita troppo breve per un giudizio ({len(r)} s): {percorso}"
+    tot = r[0]["memory.total"]; pieno = lambda x: x["memory.used"] >= tot*0.94
+    quota = lambda f, l=r: 100*sum(map(f, l))/max(1, len(l))
+    termico = lambda x: int(x["clocks_event_reasons.active"] or 0) & 0x68 != 0
+    o = [f"Partita: {os.path.basename(percorso)}  ({len(r)//60} min)",
+         f"Memoria video: media {statistics.mean(x['memory.used'] for x in r):.0f}, massimo {max(x['memory.used'] for x in r):.0f} su {tot:.0f} MB; quasi piena per il {quota(pieno):.0f}% del tempo",
+         f"Scheda video: uso medio {statistics.mean(x['utilization.gpu'] for x in r):.0f}%, massimo {max(x['temperature.gpu'] for x in r):.0f} gradi, rallentata dal calore {quota(termico):.0f}% del tempo",
+         f"Attese (% di ogni secondo, picco): processore {max(x['psi_cpu'] for x in r):.0f}, disco {max(x['psi_io'] for x in r):.0f}, RAM {max(x['psi_mem'] for x in r):.0f}; RAM libera minima {min(x['ram_libera_mb'] for x in r):.0f} MB"]
+    ft = fotogrammi(r[0]["ora"], r[-1]["ora"])
+    if not ft:
+        return "\n".join(o+["Tempi dei fotogrammi assenti: serve l'opzione di avvio Steam  MANGOHUD=1 %command%"])
+    ms = sorted(x for _, x in ft); med = statistics.median(ms); p99 = ms[int(len(ms)*0.99)]
+    scatti = [(t, x) for t, x in ft if x > max(50, med*2.5)]
+    o.append(f"Fotogrammi: mediana {med:.1f} ms ({1000/med:.0f} fps), 1% peggiore {p99:.1f} ms; scatti oltre {max(50, med*2.5):.0f} ms: {len(scatti)}")
+    if scatti:
+        vicini = [x for x in r if any(abs(x["ora"]-t) <= 1.5 for t, _ in scatti)]
+        o.append("Condizioni negli attimi degli scatti, rispetto a tutta la partita:")
+        for nome, f in (("memoria video quasi piena", pieno), ("disco in attesa (>20%)", lambda x: x["psi_io"] > 20),
+                        ("processore saturo (>20%)", lambda x: x["psi_cpu"] > 20), ("freno termico", termico)):
+            o.append(f"  {nome}: {quota(f, vicini):.0f}% negli scatti, {quota(f):.0f}% in generale")
+        o.append("  (una causa e' sospetta se negli scatti e' molto piu' frequente che in generale)")
+        for t, x in sorted(scatti, key=lambda s: -s[1])[:8]: o.append(f"  {time.strftime('%H:%M:%S', time.localtime(t))}  {x:.0f} ms")
+    return "\n".join(o)
+
+if sys.argv[1:2] == ["registra"]: registra(sys.argv[2] if len(sys.argv) > 2 else "gioco")
+else:
+    f = sys.argv[2] if len(sys.argv) > 2 else max(glob.glob(D+"/*.csv"), default=None)
+    print(rapporto(f) if f else "Nessuna partita registrata.")

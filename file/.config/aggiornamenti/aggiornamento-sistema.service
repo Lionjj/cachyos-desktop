@@ -1,0 +1,10 @@
+[Unit]
+Description=Aggiornamento completo dei pacchetti (snap-pac crea le copie prima e dopo)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/root LC_ALL=C.UTF-8
+ExecStart=/usr/bin/systemd-inhibit --what=shutdown:sleep --who=Aggiornamenti --why="Installazione in corso" /usr/bin/pacman -Syu --noconfirm --noprogressbar --color never
+TimeoutStartSec=infinity

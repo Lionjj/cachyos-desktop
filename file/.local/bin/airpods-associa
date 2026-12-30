@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Associa da capo le AirPods, passando solo dal Bluetooth classico (quello dell'audio).
+Prima: AirPods nella custodia aperta, tasto dietro premuto finche' la luce lampeggia bianca;
+Bluetooth spento su iPhone, iPad e Mac vicini, altrimenti se le riprendono."""
+import subprocess, sys, time
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SystemBus(); B = "org.bluez"; ctx = GLib.MainContext.default()
+def oggetti(): return dbus.Interface(bus.get_object(B, "/"), "org.freedesktop.DBus.ObjectManager").GetManagedObjects()
+def attendi(s):
+    fine = time.time()+s
+    while time.time() < fine: ctx.iteration(False) or time.sleep(0.05)
+class Agente(dbus.service.Object):
+    I = "org.bluez.Agent1"
+    @dbus.service.method(I, in_signature="ou", out_signature="")
+    def RequestConfirmation(self, d, c): permesso(d)
+    @dbus.service.method(I, in_signature="o", out_signature="")
+    def RequestAuthorization(self, d): permesso(d)
+    @dbus.service.method(I, in_signature="os", out_signature="")
+    def AuthorizeService(self, d, u): permesso(d)
+    @dbus.service.method(I, in_signature="", out_signature="")
+    def Release(self): pass
+    @dbus.service.method(I, in_signature="", out_signature="")
+    def Cancel(self): pass
+class Rifiuto(dbus.DBusException): _dbus_error_name = "org.bluez.Error.Rejected"
+scelto = None
+def permesso(d):
+    if str(d) != scelto: raise Rifiuto("dispositivo non richiesto")
+def cerca():
+    return next((p for p, i in oggetti().items() if "airpods" in str(i.get("org.bluez.Device1", {}).get("Alias", "")).lower()), None)
+ad = next(p for p, i in oggetti().items() if "org.bluez.Adapter1" in i)
+A = dbus.Interface(bus.get_object(B, ad), "org.bluez.Adapter1"); AP = dbus.Interface(bus.get_object(B, ad), "org.freedesktop.DBus.Properties")
+vecchio = cerca()
+if vecchio: A.RemoveDevice(vecchio); print("Tolta la vecchia voce, che non era associata.")
+Agente(bus, "/airpods/agente"); M = dbus.Interface(bus.get_object(B, "/org/bluez"), "org.bluez.AgentManager1")
+M.RegisterAgent("/airpods/agente", "NoInputNoOutput"); M.RequestDefaultAgent("/airpods/agente")
+AP.Set("org.bluez.Adapter1", "Powered", True); AP.Set("org.bluez.Adapter1", "Pairable", True)
+A.SetDiscoveryFilter({"Transport": "bredr"}); A.StartDiscovery(); print("Cerco le AirPods (60 s)...", flush=True)
+fine = time.time()+60
+while time.time() < fine and not scelto: attendi(1); scelto = cerca()
+try: A.StopDiscovery()
+except dbus.DBusException: pass
+if not scelto: sys.exit("Non trovate: la luce della custodia lampeggia bianca?")
+o = bus.get_object(B, scelto); D = dbus.Interface(o, "org.bluez.Device1"); P = dbus.Interface(o, "org.freedesktop.DBus.Properties")
+leggi = lambda n: bool(P.Get("org.bluez.Device1", n))
+def chiama(f):                                       # asincrona: l'agente deve poter rispondere intanto
+    e = []; f(reply_handler=lambda *a: e.append(None), error_handler=e.append, timeout=45)
+    while not e: ctx.iteration(False) or time.sleep(0.05)
+    return e[0]
+err = chiama(D.Pair)
+if err: sys.exit(f"Associazione fallita: {err}")
+P.Set("org.bluez.Device1", "Trusted", True)
+for _ in range(3):
+    err = chiama(D.Connect)
+    if not err: break
+    attendi(2)
+print("Associate. Controllo per 20 s che restino collegate...", flush=True); attendi(20)
+if not (leggi("Paired") and leggi("Connected")): sys.exit(f"Ancora scollegate (associate: {leggi('Paired')}). Ultimo errore: {err}")
+print("Collegate e stabili.")
+print(subprocess.run("pactl list short sinks | grep bluez", shell=True, capture_output=True, text=True).stdout or "Attenzione: nessuna uscita audio Bluetooth visibile.")

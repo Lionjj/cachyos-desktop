@@ -1,0 +1,7 @@
+// @UTENTE@ puo' avviare SOLO l'aggiornamento di sistema senza password (non fermarlo, ne' altri servizi)
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "aggiornamento-sistema.service" &&
+        action.lookup("verb") == "start" && subject.user == "@UTENTE@")
+        return polkit.Result.YES;
+});
