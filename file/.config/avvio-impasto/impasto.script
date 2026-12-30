@@ -24,21 +24,29 @@ fun strato(file, z, basso) {
     return s;
 }
 fun alba(sec) {
-    inizio = 0; if (cometa && !spegne) inizio = 1.1;
+    inizio = 0; colpo = 0;
+    if (cometa && !spegne) {
+        inizio = cade / 50 + 0.25;                       // il sole comincia dopo l'impatto
+        dopo = sec - cade / 50;
+        if (dopo >= 0 && dopo < 1) { colpo = (1 - dopo) * (1 - dopo); if (dopo < 0.05) colpo = 0.6; }
+        lampo.SetOpacity(colpo);
+    }
     t = (sec - inizio) / 4.2; if (spegne) t = 1 - sec / 2.6;
     if (t < 0) t = 0; if (t > 1) t = 1;
     su = 1 - (1 - t) * (1 - t);
     respiro = 0; if (t >= 1) respiro = Math.Sin((sec - inizio - 4.2) * 1.6) * 0.06;
-    chiarore.SetOpacity(liscio(t * 1.15) * 0.94 + respiro);
-    luce.SetOpacity(liscio((t - 0.15) / 0.85) * 0.94 + respiro);
+    c1 = liscio(t * 1.15) * 0.94 + respiro; if (c1 < colpo * 0.45) c1 = colpo * 0.45;
+    c2 = liscio((t - 0.15) / 0.85) * 0.94 + respiro; if (c2 < colpo * 0.55) c2 = colpo * 0.55;
+    chiarore.SetOpacity(c1); luce.SetOpacity(c2);
     sole.SetOpacity(liscio(t * 8));
     sole.SetY(Math.Int(Y + A * (0.81 - 0.42 * su) - sole_alto / 2));
-    if (cometa && !spegne) {
-        if (sec < 1.2) {
-            q = sec / 1.1; x = X + L * (0.02 + 0.48 * q); y = Y + A * (-0.05 + 0.62 * q);
-            stella.SetX(Math.Int(x - stella_l)); stella.SetY(Math.Int(y - stella_a)); stella.SetOpacity(1);
-        } else stella.SetOpacity(0);
-    }
+}
+// La caduta ha un fotogramma a ogni chiamata (50 al secondo), perche' e' veloce
+fun caduta(n) {
+    if (n >= cade + resta) { stella.SetOpacity(0); return; }
+    img = Image("k-" + n + ".png");
+    if (L != 1920 || A != 1080) img = img.Scale(Math.Int(img.GetWidth() * L / 1920), Math.Int(img.GetHeight() * A / 1080));
+    stella.SetImage(img);
 }
 
 if (tipo == "foto") {
@@ -50,11 +58,16 @@ if (tipo == "foto") {
     i = Image("sole.png"); k = A / 1080; if (k != 1) i = i.Scale(Math.Int(760 * k), Math.Int(760 * k));
     sole = Sprite(i); sole.SetZ(2); sole_alto = i.GetHeight(); sole.SetX(Math.Int(X + L / 2 - i.GetWidth() / 2));
     dune = strato("dune.png", 4, 1); luce = strato("dune-luce.png", 5, 1);
-    if (cometa) { i = Image("cometa.png"); stella = Sprite(i); stella.SetZ(3); stella.SetOpacity(0); stella_l = 460; stella_a = 280; }
+    if (cometa) {
+        stella = Sprite(); stella.SetX(X); stella.SetY(Y); stella.SetZ(3);
+        i = Image("lampo.png"); i = i.Scale(Math.Int(1500 * k), Math.Int(620 * k)); lampo = Sprite(i); lampo.SetZ(2.5); lampo.SetOpacity(0);
+        lampo.SetX(Math.Int(X + L / 2 - 750 * k)); lampo.SetY(Math.Int(Y + A * 0.62 - 310 * k));
+    }
 }
 
 // Plymouth chiama 50 volte al secondo: si disegna una volta si' e una no
 fun disegna() {
+    if (tipo == "alba" && cometa && !spegne && passo <= cade + resta) caduta(passo);
     if (passo % 2 == 0) { if (tipo == "foto") foto(passo / 2); else alba(passo / 50); }
     passo++;
 }

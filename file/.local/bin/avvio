@@ -1,11 +1,11 @@
 #!/bin/bash
 # avvio                         elenco delle animazioni di avvio, con quella in uso
 # avvio anteprima NOME          la mostra in una finestra (Q per chiudere)
-# avvio usa NOME [lettere]      la installa, nei colori del momento (chiede la password); le lettere valgono per "simbolo"
+# avvio usa NOME                la installa, nei colori del momento (chiede la password)
 # avvio annulla                 rimette la schermata originale
-D=~/.config/avvio-impasto; V=$(xdg-user-dir VIDEOS)/anteprime-avvio; TUTTE="alba alba-cometa cometa simbolo valstrax anello"
+D=~/.config/avvio-impasto; V=$(xdg-user-dir VIDEOS)/anteprime-avvio; TUTTE="alba alba-cometa cometa valstrax anello"
 declare -A COSA=([alba]="il sole sorge sulle dune; allo spegnimento tramonta" [alba-cometa]="una cometa cade e fa sorgere il sole" [cometa]="una scia arancione disegna un anello lilla"
-    [simbolo]="le tue lettere disegnate da una luce" [valstrax]="Valstrax si accende pixel per pixel" [anello]="l'anello che gira, il primo")
+    [valstrax]="Valstrax si accende pixel per pixel" [anello]="l'anello che gira, il primo")
 nota() { case " $TUTTE " in *" $1 "*) ;; *) echo "Non conosco '$1'. Scegli tra: $TUTTE" >&2; exit 1 ;; esac; }
 case "${1:-}" in
     "") ora=$(cat /usr/share/plymouth/themes/impasto/scelta 2>/dev/null)
@@ -14,7 +14,7 @@ case "${1:-}" in
     anteprima) nota "$2"; mkdir -p "$V"
         [ -s "$V/$2.mp4" ] || { echo "La preparo..."; [ -s "$D/immagini/$2/dati.script" ] || "$D/crea.py" "$2"; "$D/prova.sh" "$2" 8 "$V/$2.mp4" 2>/dev/null; }
         exec mpv --really-quiet --loop --title="Anteprima: $2" "$V/$2.mp4" ;;
-    usa) nota "$2"; l=(); [ -n "${3:-}" ] && l=(--lettere "$3"); "$D/crea.py" "${l[@]}" "$2" && pkexec "$D/installa.sh" "$2" ;;
+    usa) nota "$2"; "$D/crea.py" "$2" && pkexec "$D/installa.sh" "$2" ;;
     annulla) pkexec "$D/installa.sh" annulla ;;
     *) sed -n '2,5s/^# //p' "$0"; exit 1 ;;
 esac

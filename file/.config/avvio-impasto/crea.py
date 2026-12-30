@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Disegna le animazioni della schermata di avvio, nei colori della tavolozza in uso.
-crea.py [--lettere XY] [alba|alba-cometa|cometa|simbolo|valstrax|anello ...]     senza nomi: tutte
+crea.py [alba|alba-cometa|cometa|valstrax|anello ...]     senza nomi: tutte
 Ognuna finisce in immagini/NOME: fotogrammi c-0000.png... (entrata, poi ciclo) o strati a tutto schermo, piu' dati.script."""
 import json, math, os, random, shutil, sys
 from multiprocessing import Pool
 import cairo
 QUI = os.path.dirname(os.path.realpath(__file__)); H = os.path.expanduser("~")
-TUTTE = ["alba", "alba-cometa", "cometa", "simbolo", "valstrax", "anello"]
+TUTTE = ["alba", "alba-cometa", "cometa", "valstrax", "anello"]
 try: _c = json.load(open(H+"/.local/state/colori-desktop.json"))
 except (OSError, ValueError): _c = {}
 esa = lambda h: tuple(int(h[i:i+2], 16)/255 for i in (1, 3, 5))
 mix = lambda a, b, t: tuple(x*(1-t)+y*t for x, y in zip(a, b))
 ACC, CON = esa(_c.get("accento", "#a98bfa")), esa(_c.get("contrasto", "#f08a3c"))
-BUIO = mix((0, 0, 0), ACC, .14); FONDO = mix(BUIO, ACC, .13); BIANCO = (1, .96, .93); ICONA = mix(ACC, BIANCO, .42)
+BUIO = mix((0, 0, 0), ACC, .14); FONDO = mix(BUIO, ACC, .13); BIANCO = (1, .96, .93)
 FPS = 25
 liscio = lambda t: (lambda t: t*t*(3-2*t))(max(0, min(1, t)))
 
@@ -23,29 +23,39 @@ def alone(c, x, y, r, col, forza):
     for k in range(9): g.add_color_stop_rgba(k/8, *col, forza*(1-k/8)**2.2)
     c.set_source(g); c.arc(x, y, r, 0, 7); c.fill()
 
+def nastro(c, l, a, punti):
+    """Scia senza giunture: quadrilateri con i lati in comune, disegnati a 3x senza sfumare i bordi e poi rimpiccioliti.
+    punti: (x, y, larghezza, colore, opacita') dal fondo alla testa."""
+    if len(punti) < 2: return
+    xs, ys = [p[0] for p in punti], [p[1] for p in punti]; x0, y0 = max(0, int(min(xs))-20), max(0, int(min(ys))-20)
+    w, h = min(l, int(max(xs))+20)-x0, min(a, int(max(ys))+20)-y0
+    if w < 1 or h < 1: return
+    s, k = tela(w*3, h*3); k.scale(3, 3); k.translate(-x0, -y0); k.set_antialias(cairo.ANTIALIAS_NONE); k.set_operator(cairo.OPERATOR_SOURCE); lati = []
+    for i, p in enumerate(punti):
+        a_, b_ = punti[max(0, i-1)], punti[min(len(punti)-1, i+1)]; dx, dy = b_[0]-a_[0], b_[1]-a_[1]; L = math.hypot(dx, dy) or 1; m = p[2]/2
+        lati.append(((p[0]-dy/L*m, p[1]+dx/L*m), (p[0]+dy/L*m, p[1]-dx/L*m)))
+    for i in range(len(punti)-1):
+        k.move_to(*lati[i][0]); k.line_to(*lati[i+1][0]); k.line_to(*lati[i+1][1]); k.line_to(*lati[i][1]); k.close_path(); k.set_source_rgba(*punti[i][3], max(0, min(1, punti[i][4]))); k.fill()
+    c.save(); c.translate(x0, y0); c.scale(1/3, 1/3); c.set_source_surface(s, 0, 0); c.get_source().set_filter(cairo.FILTER_BEST); c.paint(); c.restore()
+
 # ── Cometa ─────────────────────────────────────────────────────────────────────
 CL, CA, CE, CC = 1000, 700, 65, 50
+R0 = 155
 def via(t):
-    """Dove sta la cometa: scende a spirale fino all'anello, poi ci gira sopra (un giro ogni ciclo). t in fotogrammi."""
-    w = 2*math.pi/CC; r0 = 155
-    if t < 38: u = 1-t/38; r = r0+525*u**2.1; a = -math.pi/2+w*(t-38)-1.9*u**1.6
-    else: r, a = r0, -math.pi/2+w*(t-38)
-    return CL/2+r*math.cos(a), CA/2+r*.94*math.sin(a) if t < 38 else CA/2+r*math.sin(a)*(.94+.06*min(1, (t-38)/20))
+    """Dove sta la cometa: scende a spirale fino all'anello e lo prende di tangente, poi ci gira sopra (un giro ogni ciclo)."""
+    w = 2*math.pi/CC; u = max(0, 1-t/38); r = R0+525*u**2.3; a = -math.pi/2+w*(t-38)-1.9*u**1.8
+    return CL/2+r*math.cos(a), CA/2+r*math.sin(a)
 def cometa(i, dove):
     s, c = tela(CL, CA); c.set_line_cap(cairo.LINE_CAP_ROUND)
     chiuso = liscio((i-38)/CC*1.0) if i < 38+CC else 1
     # l'anello che la cometa lascia dietro di se'
     if i > 38:
-        a0 = -math.pi/2; n = min(CC, i-38); polso = .5+.5*math.sin(2*math.pi*(i-CE)/CC)
+        polso = .5+.5*math.sin(2*math.pi*(i-CE)/CC)
         alone(c, CL/2, CA/2, 290, ACC, .20*chiuso*(.7+.3*polso))
         c.set_source_rgba(*ACC, .55+.15*polso*chiuso); c.set_line_width(8)
-        for k in range(n): (x0, y0), (x1, y1) = via(38+k), via(39+k); c.move_to(x0, y0); c.line_to(x1, y1)
-        c.stroke()
-    c.set_line_cap(cairo.LINE_CAP_BUTT)                 # estremi piatti: i pezzi non si sovrappongono in puntini
-    for k in range(70, 0, -1):                          # scia: arancione in testa, lilla in coda
-        q = k/70; (x0, y0), (x1, y1) = via(i-k*.32), via(i-(k-1)*.32)
-        if i-k*.32 < -6: continue
-        c.set_source_rgba(*mix(CON, ACC, min(1, q*1.5)), (1-q)**1.4*.9); c.set_line_width(2+13*(1-q)**1.3); c.move_to(x0, y0); c.line_to(x1, y1); c.stroke()
+        c.new_path(); c.arc(CL/2, CA/2, R0, -math.pi/2, -math.pi/2+2*math.pi*min(1, (i-38)/CC)); c.stroke()
+    # scia: arancione in testa, lilla in coda
+    nastro(c, CL, CA, [(*via(i-q*22.4), 2+13*(1-q)**1.3, mix(CON, ACC, min(1, q*1.5)), (1-q)**1.4*.95) for q in (k/260 for k in range(260, -1, -1)) if i-q*22.4 > -6])
     caso = random.Random(4)                             # scintille che si staccano e cadono; si ripetono a ogni ciclo
     for n in range(46):
         nato = caso.random()*CC; vita = 12+caso.random()*16; dx, dy = caso.uniform(-1.5, 1.5), caso.uniform(-1.2, .9); g = caso.uniform(1.2, 3.4)
@@ -53,54 +63,6 @@ def cometa(i, dove):
         if eta < vita and i-eta > 2:
             x, y = via(i-eta); q = eta/vita; c.set_source_rgba(*mix(BIANCO, CON, min(1, q*2.2)), (1-q)*.9); c.arc(x+dx*eta, y+dy*eta+.045*eta*eta, g*(1-q*.6), 0, 7); c.fill()
     x, y = via(i); alone(c, x, y, 62, CON, .75); alone(c, x, y, 17, BIANCO, 1); c.set_source_rgb(*BIANCO); c.arc(x, y, 6.5, 0, 7); c.fill()
-    s.write_to_png(dove)
-
-# ── Simbolo ────────────────────────────────────────────────────────────────────
-SL, SE, SC = 640, 62, 75
-def tracciati(lettere):
-    """Contorno delle lettere e dell'esagono attorno, come liste di punti a passo costante."""
-    s, c = tela(SL, SL); c.select_font_face("Inter", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD); c.set_font_size(100)
-    e = c.text_extents(lettere); k = min(190/e.height, 250/e.width)*100; c.set_font_size(k); e = c.text_extents(lettere)
-    c.move_to(SL/2-e.width/2-e.x_bearing, SL/2-e.height/2-e.y_bearing); c.text_path(lettere); tutti, ora = [], []
-    for tipo, p in c.copy_path_flat():
-        if tipo == cairo.PATH_MOVE_TO: ora = [p]; tutti.append(ora)
-        elif tipo == cairo.PATH_LINE_TO: ora.append(p)
-        elif ora[0] != ora[-1]: ora.append(ora[0])
-    c.new_path(); R, r = 232, 46; v = [(SL/2+R*math.sin(math.pi/3*k), SL/2-R*math.cos(math.pi/3*k)) for k in range(6)]
-    for k in range(6):
-        a, b, d = v[k-1], v[k], v[(k+1) % 6]; L = math.dist(a, b); p = tuple(b[j]+(a[j]-b[j])*r/L for j in (0, 1)); q = tuple(b[j]+(d[j]-b[j])*r/L for j in (0, 1))
-        (c.line_to if k else c.move_to)(*p); c.curve_to(*(p[j]+(b[j]-p[j])*.6 for j in (0, 1)), *(q[j]+(b[j]-q[j])*.6 for j in (0, 1)), *q)
-    c.close_path(); esa_ = [p for t, p in c.copy_path_flat() if p]; esa_.append(esa_[0])
-    def passo(p, d=2.0):
-        fuori, resto = [p[0]], 0.0
-        for a, b in zip(p, p[1:]):
-            L = math.dist(a, b); x = d-resto
-            while x <= L: fuori.append((a[0]+(b[0]-a[0])*x/L, a[1]+(b[1]-a[1])*x/L)); x += d
-            resto = (resto+L) % d
-        return fuori+[p[0]]
-    return [passo(p) for p in tutti if len(p) > 2], passo(esa_)
-def simbolo(i, dove, lettere):
-    lett, esag = tracciati(lettere); s, c = tela(SL, SL); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_join(cairo.LINE_JOIN_ROUND)
-    t1, t2 = liscio(i/34), liscio((i-10)/36); pieno = liscio((i-40)/20); giro = ((i-SE) % SC)/SC; polso = .5-.5*math.cos(2*math.pi*giro)
-    alone(c, SL/2, SL/2, 300, ACC, .20*pieno*(.75+.25*polso))
-    def linea(p, parte, largo, col, op):
-        n = int(len(p)*parte)
-        if n < 2: return None
-        c.move_to(*p[0]); [c.line_to(*q) for q in p[1:n]]
-        if parte >= 1: c.close_path()
-        c.set_line_width(largo); c.set_source_rgba(*col, op); c.stroke(); return p[n-1]
-    if pieno:
-        for p in lett: c.move_to(*p[0]); [c.line_to(*q) for q in p[1:]]; c.close_path()
-        c.set_fill_rule(cairo.FILL_RULE_WINDING); c.set_source_rgba(*ICONA, (.34+.14*polso)*pieno); c.fill()
-    punte = [linea(esag, t1, 9, ACC, .85)]+[linea(p, t2, 10, ICONA, 1) for p in lett]
-    for p, t in zip(punte, [t1]+[t2]*len(lett)):
-        if p and 0 < t < 1: alone(c, *p, 40, CON, .9); c.set_source_rgb(*BIANCO); c.arc(*p, 5, 0, 7); c.fill()
-    if i >= 34:                                         # disegnato l'esagono, la luce arancione continua a percorrerlo
-        k = ((i-34) % SC)/SC*len(esag); n = 80; a = liscio((i-30)/8)
-        for j in range(n):
-            p, q = esag[int(k-n+j) % (len(esag)-1)], esag[int(k-n+j+1) % (len(esag)-1)]
-            c.move_to(*p); c.line_to(*q); c.set_line_width(9); c.set_source_rgba(*CON, a*(j/n)**1.6); c.stroke()
-        p = esag[int(k) % (len(esag)-1)]; alone(c, *p, 36, CON, .7*a); c.set_source_rgba(*BIANCO, a); c.arc(*p, 4.5, 0, 7); c.fill()
     s.write_to_png(dove)
 
 # ── Valstrax ───────────────────────────────────────────────────────────────────
@@ -161,17 +123,55 @@ def alba(dove, con_cometa):
             if luce: c.save(); c.clip(); c.new_path(); [c.line_to(x, f(x)) for x in range(0, L+7, 6)]; g = cairo.LinearGradient(0, 0, L, 0); [g.add_color_stop_rgba(q, *mix(CON, BIANCO, .3), a) for q, a in ((.1, 0), (.5, .75*(1-t)), (.9, 0))]; c.set_source(g); c.set_line_width(5); c.stroke(); c.restore()
             c.new_path()
         s.write_to_png(dove+f"/{nome}.png")
-    if con_cometa:                                      # punta in basso a destra, verso il centro dell'orizzonte
-        s, c = tela(520, 340); c.set_line_cap(cairo.LINE_CAP_ROUND); x1, y1, x0, y0 = 460, 280, 20, 26
-        for k in range(120, 0, -1):
-            q = k/120; c.set_source_rgba(*mix(CON, ACC, min(1, q*1.5)), (1-q)**1.5*.95); c.set_line_width(1+12*(1-q)**1.2); c.move_to(x1+(x0-x1)*q, y1+(y0-y1)*q); c.line_to(x1+(x0-x1)*(q-1/120), y1+(y0-y1)*(q-1/120)); c.stroke()
-        alone(c, x1, y1, 56, CON, .85); alone(c, x1, y1, 16, BIANCO, 1); s.write_to_png(dove+"/cometa.png")
+    if con_cometa:
+        s, c = tela(1500, 620); c.scale(1500/620, 1); alone(c, 310, 310, 310, mix(CON, BIANCO, .35), 1); s.write_to_png(dove+"/lampo.png")
 
-FOTO = {"cometa": (cometa, 38+CC, CC), "simbolo": (simbolo, SE, SC), "valstrax": (valstrax, VE, VC), "anello": (anello, 0, 50)}
+# La caduta: un fotogramma ogni cinquantesimo di secondo, sul riquadro in alto a sinistra dello schermo
+KL, KA, CADE, RESTA = 1240, 700, 40, 46
+def rotta(q):
+    """q da 0 (entra in cielo) a 1 (dietro le dune): quasi dritta, si incurva e accelera un po' verso terra."""
+    q = max(-.2, q); s = .82*q+.18*q*abs(q); a, b, d = (130, -40), (640, 210), (962, 712)
+    return tuple((1-s)**2*a[k]+2*s*(1-s)*b[k]+s*s*d[k] for k in (0, 1))
+def caduta(i, dove):
+    s, c = tela(KL, KA); q = i/CADE; caso = random.Random(11); viva = q <= 1
+    nasce = liscio(q/.22)                               # prende fuoco entrando nell'aria
+    vampa = 1+.22*math.sin(i*1.9)+.14*math.sin(i*3.7+1) # brucia in modo irregolare
+    # traccia di fumo luminoso: resta in cielo, si allarga, si sposta e si spegne
+    for k in range(150):
+        p = k/150
+        if p > min(q, 1): break
+        eta = (q-p)*CADE/50; forza = math.exp(-eta*3.1)*liscio(p/.25)*(.75+.25*math.sin(k*.9+2))
+        if forza < .02: continue
+        (x0, y0), (x1, y1) = rotta(p), rotta(p+1/150); vento = eta*eta*26; onda = 5*eta*math.sin(k*.37)
+        c.move_to(x0+vento+onda, y0-vento*.3); c.line_to(x1+vento+onda, y1-vento*.3); c.set_line_width(2+13*eta); c.set_source_rgba(*mix(CON, ACC, min(1, eta*2.6)), .34*forza); c.stroke()
+    # coda ardente: corta, sottile in fondo, quasi bianca vicino alla testa
+    lunga = .38*nasce
+    for grosso, col, op in ((22, CON, .24), (10.5, mix(CON, BIANCO, .25), .6), (4.4, BIANCO, .97)):
+        nastro(c, KL, KA, [(*rotta(q-lunga*f), max(.6, grosso*(1-f)**.8*(.9+.1*vampa)), mix(col, ACC, f**1.5*.8), op*(1-f)**1.6*nasce)
+                           for f in (k/160 for k in range(160, -1, -1)) if -.1 <= q-lunga*f <= 1])
+    # frammenti: si staccano, rallentano nell'aria e cadono
+    for _ in range(70):
+        p = caso.uniform(.12, .98); vita = caso.uniform(.18, .62); spinta = caso.uniform(.25, .75); lato = caso.gauss(0, 38); g = caso.uniform(.8, 2.3); eta = (q-p)*CADE/50
+        if not 0 < eta < vita: continue
+        (x, y), (x2, y2) = rotta(p), rotta(p+.02); vx, vy = (x2-x)*62*spinta, (y2-y)*62*spinta; m = 1-math.exp(-eta*4.5); f = eta/vita
+        X, Y = x+vx*m/4.5*1.0+lato*eta, y+vy*m/4.5*1.0+150*eta*eta; c.move_to(X, Y); c.line_to(X-vx*.012*(1-m), Y-vy*.012*(1-m)-1)
+        c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_width(g*(1-f*.6)); c.set_source_rgba(*mix(BIANCO, CON, min(1, f*2)), (1-f)**1.2); c.stroke(); c.set_line_cap(cairo.LINE_CAP_BUTT)
+    if viva:
+        x, y = rotta(q); alone(c, x, y, 120*vampa*nasce+1, CON, .55*nasce); alone(c, x, y, 34*vampa*nasce+1, mix(CON, BIANCO, .6), .95*nasce)
+        (xa, ya) = rotta(q-.02); an = math.atan2(y-ya, x-xa); c.save(); c.translate(x, y); c.rotate(an); c.scale(1.9, 1); c.set_source_rgba(*BIANCO, nasce); c.arc(-1.5, 0, 5.2, 0, 7); c.fill(); c.restore()
+    else:                                               # impatto: braci che saltano da dietro la duna
+        eta = (i-CADE)/50
+        for _ in range(60):
+            an = caso.uniform(-.98, .98); v = caso.uniform(230, 760); vita = caso.uniform(.35, .95); g = caso.uniform(1, 2.8)
+            if eta > vita: continue
+            f = eta/vita; pos = lambda t: (962+math.sin(an)*v*t*.95, 690-math.cos(an)*v*t+430*t*t); (x, y), (x2, y2) = pos(eta), pos(max(0, eta-.018))
+            c.move_to(x2, y2); c.line_to(x, y); c.set_line_cap(cairo.LINE_CAP_ROUND); c.set_line_width(g*(1-.5*f)); c.set_source_rgba(*mix(BIANCO, CON, min(1, f*1.8)), (1-f)**1.1); c.stroke()
+    s.write_to_png(dove)
+
+FOTO = {"cometa": (cometa, 38+CC, CC), "valstrax": (valstrax, VE, VC), "anello": (anello, 0, 50)}
 def uno(x): x[0](*x[1:])
 if __name__ == "__main__":
-    a = sys.argv[1:]; lettere = "A"
-    if a[:1] == ["--lettere"]: lettere = a[1]; a = a[2:]
+    a = sys.argv[1:]
     lavori = []
     for nome in a or TUTTE:
         if nome not in TUTTE: sys.exit(f"Non conosco '{nome}'. Scegli tra: {', '.join(TUTTE)}")
@@ -179,8 +179,8 @@ if __name__ == "__main__":
         d = f"{QUI}/immagini/{nome}"; shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
         if nome in FOTO:
             f, entrata, ciclo = FOTO[nome]; dati = f'tipo = "foto"; entrata = {entrata}; ciclo = {ciclo};'
-            lavori += [(f, i, f"{d}/c-{i}.png")+((lettere,) if nome == "simbolo" else ()) for i in range(entrata+ciclo)]
-        else: dati = f'tipo = "alba"; cometa = {int(nome == "alba-cometa")};'; lavori.append((alba, d, nome == "alba-cometa"))
+            lavori += [(f, i, f"{d}/c-{i}.png") for i in range(entrata+ciclo)]
+        else: dati = f'tipo = "alba"; cometa = {int(nome == "alba-cometa")}; cade = {CADE}; resta = {RESTA};'; lavori.append((alba, d, nome == "alba-cometa")); lavori += [(caduta, i, f"{d}/k-{i}.png") for i in range(CADE+RESTA)] if nome == "alba-cometa" else []
         v = lambda c: ", ".join(f"{x:.3f}" for x in c)
         open(d+"/dati.script", "w").write(f"{dati}\nWindow.SetBackgroundTopColor({v(BUIO)});\nWindow.SetBackgroundBottomColor({v(FONDO)});\n")
     with Pool(8) as p: p.map(uno, lavori, chunksize=2)
