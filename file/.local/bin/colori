@@ -1,0 +1,9 @@
+#!/bin/sh
+# colori                          mostra i due colori della tavolozza Personale
+# colori '#a98bfa' '#f08a3c'      li cambia (principale, contrasto) e attiva la tavolozza; il resto segue la regola 60/30/10
+[ $# = 0 ] && exec qs ipc call colori attuali
+[ $# = 2 ] || { echo "Uso: colori '#a98bfa' '#f08a3c'   (principale e contrasto)" >&2; exit 1; }
+case "$(qs ipc call colori scegli "$1" "$2")" in
+    true) echo "Fatto: principale $1, contrasto $2" ;;
+    *) echo "Servono due colori come '#a98bfa', e la barra accesa" >&2; exit 1 ;;
+esac

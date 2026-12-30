@@ -21,16 +21,16 @@ Le personalizzazioni del mio desktop: CachyOS, [Hyprland](https://hypr.land) e l
 | **Notch e barra** | Vetro viola, notch che scende sopra i giochi, avvisi Bluetooth | `.config/pet-valstrax/applica.sh` |
 | **Discord nel notch** | Chi c'è in chiamata, chi parla, pulsanti per microfono, audio e uscita | `.local/bin/discord-notch` |
 | **Finestra Applicazioni** | Tutte le app in una griglia con ricerca, dal pulsante del dock | `.config/pet-valstrax/applicazioni` |
-| **Icone** | Set Phosphor dal tratto sottile, in tutta la shell | `.config/pet-valstrax/icone` |
+| **Icone** | Set Phosphor a due toni in tutta la shell: contorno pieno, interno velato, nel colore della tavolozza | `.config/pet-valstrax/icone` |
 | **Modalità gioco** | Ferma sfondi ed effetti mentre si gioca, poi ripristina | `.local/bin/modalita-gioco` |
 | **Modalità** | Normale, Gioco, Film e Lavoro con Super+M o dal centro di controllo: notifiche, effetti, LED e sfondi insieme | `.config/pet-valstrax/modi`, `.local/bin/risparmio-desktop` |
-| **Colori** | Tavolozza 60/30/10 presa dallo sfondo; bordi, LED e Firefox seguono quella scelta | `.config/pet-valstrax/colori` |
+| **Colori** | Tavolozza 60/30/10 presa dallo sfondo, oppure Personale: scegli due colori (Aspetto → Tavolozza, o il comando `colori`) e il resto si calcola; bordi, LED e Firefox seguono quella scelta | `.config/pet-valstrax/colori` |
 | **Avvio** | Animazione Plymouth disegnata da `crea.py` | `.config/avvio-impasto` |
 | **LED** | Striscia dietro lo schermo che nei giochi e nei video a schermo intero segue le immagini (tipo Ambilight), scheda madre MSI, pompa e ventole Corsair e tastiera Keychron Q2 nei colori del desktop | `.local/bin/luci`, `.config/luci` |
 | **Misure** | Fotogrammi, memoria video e temperature durante il gioco | `.local/bin/misura-gioco` |
 | **AirPods** | Associa, collega e scollega con un tasto | `.local/bin/airpods-associa`, `cuffie` |
 | **Aggiornamenti** | Automatici, con controllo del desktop alla fine | `.local/bin/aggiorna` |
-| **Terminale** | Kitty viola, colore del vetro con il comando `vetro` | `.config/kitty`, `.config/fish` |
+| **Terminale** | Kitty viola, scena animata che si adatta alla finestra, colore del vetro con il comando `vetro` | `.config/kitty`, `.config/fish` |
 | **Sfondi animati** | Uno per schermo, con Frame | `.local/bin/sfondo-avvia` |
 
 `impostazioni-impasto.json` contiene le mie scelte di aspetto per Impasto, da copiare a mano se piacciono.

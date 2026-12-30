@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Personalizzazioni sopra Impasto: animaletto Valstrax, colori Wilds, vetro colorato.
 Parte sempre dai file originali in ~/impasto, quindi si puo' rilanciare.   annulla: applica.sh annulla"""
-import json, os, shutil, subprocess, sys
+import glob, json, os, re, shutil, subprocess, sys
 Q = os.path.dirname(os.path.realpath(__file__)); H = os.path.expanduser("~")
-C, O = H+"/.config/quickshell/", H+"/impasto/home/.config/quickshell/"
+C, O = os.environ.get("SHELL_DEST", H+"/.config/quickshell")+"/", H+"/impasto/home/.config/quickshell/"
 V = {"colore": "#21123a", "densita": 0.62, "luce": "#a98bfa"}
 try: V.update(json.load(open(Q+"/vetro.json")))
 except FileNotFoundError: pass
@@ -12,7 +12,11 @@ CORPO = """            kind: root.kind; coat: root.coat; size: root.size
             mood: root.mood; egg: root.egg; blink: root.blink"""
 CREATURA = "    Component {\n        id: creature\n\n        PetCreature {\n"+CORPO+"\n        }\n    }\n"
 PIXEL = '        { id: "pixel",    label: "Pixel",    note: "A sprite, sixteen cells across." }'
-BIANCO, LUCE = "Qt.rgba(1, 1, 1, Theme.litRim)", f"Qt.rgba({rgb(V['luce'])}, Theme.litRim)"
+# Vetro e riflessi seguono la tavolozza; un colore scelto con `vetro` resta fisso
+FISSO = (V["colore"], V["luce"]) != ("#21123a", "#a98bfa")
+luce = lambda a: f"Qt.rgba({rgb(V['luce'])}, {a})" if FISSO else f"Qt.alpha(Theme.accent, {a})"
+VETRO = rgb(V["colore"]) if FISSO else ""
+BIANCO, LUCE = "Qt.rgba(1, 1, 1, Theme.litRim)", luce("Theme.litRim")
 WILDS = '''        {
             id: "wilds",
             name: "Wilds",
@@ -29,7 +33,7 @@ WILDS = '''        {
 LISTA = "    readonly property var list: [\n"
 GRANDE = "((root.QsWindow.window?.screen?.width ?? 0) > (root.QsWindow.window?.screen?.height ?? 1))"
 GRANDE_BARRA = "(root.width > root.height)"
-ICONE, NUMERI = V.get("icone", 0.48), V.get("numeri", 16)
+ICONE, NUMERI = V.get("icone", 0.52), V.get("numeri", 16)
 # Etichetta col nome dell'app sotto le icone del vassoio, come quella che Impasto ha per le sue
 ETICHETTA = """                    id: mouse
 
@@ -71,7 +75,7 @@ NOME = """            Rectangle {
                 width: scritta.implicitWidth + 20
                 height: scritta.implicitHeight + 10
                 radius: height / 2
-                color: "#2d1d4d"
+                color: Theme.surfaceHover
                 border.color: Theme.accent
                 border.width: 1
 
@@ -130,7 +134,7 @@ CAMBI = {  # file: [(testo originale, testo nuovo, quante volte)]
 
     // Unpairs the device:""", 1)],
  "theme/Palettes.qml": [(LISTA, LISTA+WILDS, 1)],
- "theme/Theme.qml": [("liquidGround: Qt.rgba(0.06, 0.07, 0.09, 0.66)", f"liquidGround: Qt.rgba({rgb(V['colore'])}, SettingsService.gameMode ? 0.94 : {V['densita']})", 1),
+ "theme/Theme.qml": [("liquidGround: Qt.rgba(0.06, 0.07, 0.09, 0.66)", ("liquidGround: Qt.rgba("+VETRO if FISSO else "liquidGround: Qt.hsva(Math.max(0, root.accent.hsvHue), Math.min(0.69, root.accent.hsvSaturation * 1.55), 0.227")+f", SettingsService.gameMode ? 0.94 : {V['densita']})", 1),
    ('SettingsService.gameMode ? "classic" : SettingsService.surfaceStyle', "SettingsService.surfaceStyle", 1),
    ('SettingsService.gameMode ? "classic"\n        : SettingsService.desktopGround', "SettingsService.desktopGround", 1),
    ('SettingsService.gameMode ? "classic"\n        : SettingsService.dockGround', "SettingsService.dockGround", 1),
@@ -138,7 +142,7 @@ CAMBI = {  # file: [(testo originale, testo nuovo, quante volte)]
    # Icone sottili Phosphor, come Crest: carattere creato da icone/crea.py; se manca si torna da soli a quelle di prima
    ("root.fontOf(SettingsService.fontMono)", 'root.fontOf("JetBrainsMono Phosphor, " + SettingsService.fontMono)', 1)],
  "components/GlassSheen.qml": [(BIANCO, LUCE, 1),
-   ("Qt.rgba(1, 1, 1, Theme.edgeOf(root.style) * strength)", f'(root.style === "liquid" ? Qt.rgba({rgb(V["luce"])}, Theme.edgeOf(root.style) * strength) : Qt.rgba(1, 1, 1, Theme.edgeOf(root.style) * strength))', 1)],
+   ("Qt.rgba(1, 1, 1, Theme.edgeOf(root.style) * strength)", f'(root.style === "liquid" ? {luce("Theme.edgeOf(root.style) * strength")} : Qt.rgba(1, 1, 1, Theme.edgeOf(root.style) * strength))', 1)],
  "scripts/theme_manager.py": [('    """The tinted near-black this palette\'s terminal sits on."""\n',
    '    """The tinted near-black this palette\'s terminal sits on."""\n    if colors.get("accent", "").lower() == "#a98bfa":  # Wilds: fondo viola\n        return "#1d1430"\n', 1)],
  "bar/Bar.qml": [(BIANCO, LUCE, 2),
@@ -175,12 +179,12 @@ CAMBI = {  # file: [(testo originale, testo nuovo, quante volte)]
  "bar/widgets/TrayWidget.qml": [("mark: Math.round(Theme.capsuleHeight * 0.44)", f"mark: Math.round(Theme.capsuleHeight * ({GRANDE} ? {ICONE} : 0.44))", 1),
    ("                    id: mouse\n\n                    anchors.fill: parent\n", ETICHETTA, 1)],
  "bar/widgets/WorkspacesWidget.qml": [
-   ("Theme.barInkDim : Theme.indicatorDim", "Theme.barInkDim : Qt.rgba(0.87, 0.81, 1, 0.78)", 1),
+   ("Theme.barInkDim : Theme.indicatorDim", "Theme.barInkDim : Qt.alpha(Theme.icone, 0.78)", 1),
    ("pillHeight: Math.min(20, Theme.capsuleHeight - 10)", f"pillHeight: {GRANDE} ? 26 : Math.min(20, Theme.capsuleHeight - 10)", 1),
    ("font.pixelSize: Theme.fontSizeSmall", f"font.pixelSize: {GRANDE} ? {NUMERI} : Theme.fontSizeSmall", 2),
    ("visible: root.written && root.overWallpaper", "visible: root.written", 1),
    ("height: Theme.capsuleHeight - 8", "height: root.pillHeight", 1),
-   ("color: Theme.surfaceHoverIn(QsWindow.window)", f"color: slot.hovered ? Theme.surfaceHoverIn(QsWindow.window) : Qt.rgba({rgb(V['luce'])}, 0.42)", 1),
+   ("color: Theme.surfaceHoverIn(QsWindow.window)", f"color: slot.hovered ? Theme.surfaceHoverIn(QsWindow.window) : {luce(0.42)}", 1),
    ("opacity: slot.hovered && !slot.focused ? 1 : 0", "opacity: (slot.hovered || slot.occupied) && !slot.focused ? 1 : 0", 1)],
 }
 # Discord nel notch (dati da ~/.local/bin/discord-notch) e avviso quando un dispositivo Bluetooth si collega
@@ -443,9 +447,132 @@ CAMBI["scripts/applications.py"] = [("        applications[entry] = application\
 
 def read_entry(path):
 """, 1)]
-AGGIUNTI = {"modi/ModoService.qml": "services/ModoService.qml", "modi/LuciService.qml": "services/LuciService.qml", "applicazioni/AppService.qml": "services/AppService.qml",
+AGGIUNTI = {"icone/Icona.qml": "theme/Icona.qml", "colori/PersonaleService.qml": "services/PersonaleService.qml", "colori/Selettore.qml": "components/Selettore.qml",
+    "modi/ModoService.qml": "services/ModoService.qml", "modi/LuciService.qml": "services/LuciService.qml", "applicazioni/AppService.qml": "services/AppService.qml",
     "gioco/GiocoService.qml": "services/GiocoService.qml", "discord/DiscordService.qml": "services/DiscordService.qml", "discord/DiscordModule.qml": "bar/modules/DiscordModule.qml",
     "applicazioni/Applicazioni.qml": "dock/Applicazioni.qml", "applicazioni/GrigliaApplicazioni.qml": "dock/GrigliaApplicazioni.qml"}
+# Tavolozza Personale: due colori scelti da te, il resto 60/30/10 (pagina Tavolozza, o comando `colori`)
+CAMBI["theme/Palettes.qml"] += [("        return root.list.find(", '        if (paletteId === "personale")\n            return PersonaleService.tema\n        return root.list.find(', 1),
+   ("import QtQuick\n", 'import QtQuick\n\nimport "../services"\n', 1)]
+CAMBI.setdefault("services/ThemeService.qml", []).append(("[root.adaptiveTheme].concat(", "[root.adaptiveTheme, PersonaleService.tema].concat(", 1))
+CAMBI.setdefault("bar/widgets/DynamicIsland.qml", []).append(("        palette:    root.appearanceSize,\n", "        palette:    root.tavolozzaSize,\n", 1))
+CAMBI["bar/widgets/DynamicIsland.qml"] += [("        appearance: root.appearanceSize,\n", "        appearance: root.tavolozzaSize,\n", 1),
+   ("    readonly property var panelSizes: ({\n", """    readonly property var tavolozzaSize: ({ width: root.appearanceSize.width,
+        height: root.appearanceSize.height + (PersonaleService.aperta ? 84 : 0) })
+    readonly property var panelSizes: ({
+""", 1)]
+CAMBI.setdefault("bar/island/AppearancePanel.qml", []).extend([
+   ("        const colors = theme.adaptive ? ThemeService.dynamicColors : theme.colors\n",
+    '        if (theme.id === "personale")\n            return PersonaleService.campioni\n        const colors = theme.adaptive ? ThemeService.dynamicColors : theme.colors\n', 1),
+   ("        // ── FOOTER ──", """        // I due colori della tavolozza Personale, quando e' al centro
+        ColumnLayout {
+            id: personale
+
+            readonly property bool aperta: root.onPalette && root.centredPalette?.id === "personale"
+            onApertaChanged: PersonaleService.aperta = personale.aperta
+            Component.onCompleted: PersonaleService.aperta = personale.aperta
+            Component.onDestruction: PersonaleService.aperta = false
+
+            Layout.fillWidth: true
+            visible: personale.aperta
+            spacing: 12
+
+            Selettore {
+                Layout.fillWidth: true
+                nome: "Principale"
+                valore: PersonaleService.principale
+                onScelto: c => root.personalizza(c, PersonaleService.contrasto)
+                onLasciato: root.forceActiveFocus()
+            }
+
+            Selettore {
+                Layout.fillWidth: true
+                nome: "Contrasto"
+                valore: PersonaleService.contrasto
+                onScelto: c => root.personalizza(PersonaleService.principale, c)
+                onLasciato: root.forceActiveFocus()
+            }
+        }
+
+        // ── FOOTER ──""", 1),
+   ("    function apply(): void {\n", """    // Toccare un colore attiva anche la tavolozza
+    function personalizza(primo: string, secondo: string): void {
+        PersonaleService.scegli(primo, secondo)
+        if (ThemeService.activeId !== "personale")
+            ThemeService.setTheme("personale")
+    }
+
+    function apply(): void {
+""", 1)])
+CAMBI["Commands.qml"].append(('    IpcHandler {\n        target: "widgets"\n', """    IpcHandler {
+        target: "colori"
+
+        function attuali(): string { return `${PersonaleService.principale} ${PersonaleService.contrasto}` }
+        function scegli(primo: string, secondo: string): bool {
+            if (!PersonaleService.scegli(primo, secondo))
+                return false
+            ThemeService.setTheme("personale")
+            return true
+        }
+    }
+
+    IpcHandler {
+        target: "widgets"
+""", 1))
+# Icone a due toni: ogni testo col carattere delle icone diventa Icona.qml. Arancione solo dove serve attenzione
+CAMBI["theme/Theme.qml"].append(("    function appIcon(name: string)", """    // Il colore delle icone: l'accento schiarito verso il testo
+    readonly property color icone: Qt.tint(root.accent, Qt.alpha(root.text, 0.42))
+
+    // Le icone chiare e senza colore lo prendono, quelle spente piu' smorzate; le altre restano come sono
+    function tintaIcona(c: color): color {
+        if (c.hsvSaturation > 0.24 || c.hsvValue < 0.6)
+            return c
+        const k = 0.45 + 0.55 * Math.min(1, (c.hsvValue - 0.6) / 0.35), i = root.icone, f = root.surface
+        return Qt.rgba(f.r + (i.r - f.r) * k, f.g + (i.g - f.g) * k, f.b + (i.b - f.b) * k, c.a)
+    }
+
+    function appIcon(name: string)""", 1))
+CAMBI["services/ModuleService.qml"].append(('        case "markets":\n            return MarketsService.tint(MarketsService.lead)\n        }\n        return Theme.text\n', """        case "markets":
+            return MarketsService.tint(MarketsService.lead)
+        case "notifications":
+            return NotificationService.history.length > 0 && !NotificationService.doNotDisturb ? Theme.accentHover : Theme.text
+        case "updates":
+            return UpdatesService.count > 0 ? Theme.accentHover : Theme.text
+        }
+        return Theme.text
+""", 1))
+for f in ("Squares", "Wides"):
+    CAMBI.setdefault(f"desktop/faces/{f}.qml", []).append(("tint: UpdatesService.count === 0 ? root.ink.muted : root.ink.text", "tint: UpdatesService.count === 0 ? root.ink.muted : Theme.accentHover", 1))
+def due_toni(s):
+    """Text col carattere delle icone -> Icona, e il suo `color:` -> `tinta:` (solo il suo, non quello dei figli)."""
+    def chiusa(a):
+        d = 0
+        for i in range(a, len(s)):
+            d += (s[i] == "{")-(s[i] == "}")
+            if d == 0: return i
+    def suoi(a, b, forma):                     # posizioni di `forma` al primo livello del blocco
+        d, trovati, i = 0, [], a
+        while i < b:
+            if s[i] == "{": d += 1
+            elif s[i] == "}": d -= 1
+            elif d == 1 and (m := re.compile(forma).match(s, i)) and not re.match(r"[\w.]", s[i-1]): trovati.append((i, m.end()))
+            i += 1
+        return trovati
+    cambi, derivati = {}, set()
+    for m in re.finditer(r"\bText(\s*)\{", s):
+        a = m.end()-1; b = chiusa(a)
+        if b is None or not suoi(a, b, r"font\.family:\s*Theme\.fontMono\b"): continue
+        cambi[m.start()] = (m.start()+4, "Icona")
+        for i, _ in suoi(a, b, r"color\s*:"): cambi[i] = (i+5, "tinta")
+        if c := re.search(r"component (\w+):\s*$", s[:m.start()]): derivati.add(c[1])
+    for nome in derivati:
+        for m in re.finditer(rf"(?<!component )\b{nome}\s*\{{", s):
+            a = m.end()-1
+            for i, _ in suoi(a, chiusa(a), r"color\s*:"): cambi[i] = (i+5, "tinta")
+    for i in sorted(cambi, reverse=True): s = s[:i]+cambi[i][1]+s[cambi[i][0]:]
+    return s
+for p in glob.glob(O+"**/*.qml", recursive=True):
+    if "Theme.fontMono" in open(p).read(): CAMBI.setdefault(p[len(O):], [])
 annulla = sys.argv[1:] == ["annulla"]; saltati = []
 # Il disegno dell'animaletto non e' nel repository: se manca si applica tutto il resto
 PET = ("PetValstrax.qml", "valstrax.png") if os.path.exists(Q+"/valstrax.png") else ()
@@ -460,13 +587,15 @@ def scrivi(f, s, modello):
 if not annulla:
     for n in PET: shutil.copy(f"{Q}/{n}", C+"components/pets/")
     for da, a in AGGIUNTI.items(): shutil.copy(f"{Q}/{da}", C+a)
+    for a in AGGIUNTI.values():
+        if a != "theme/Icona.qml" and a.endswith(".qml"): t = due_toni(open(C+a).read()); open(C+a, "w").write(t)
 for f, l in CAMBI.items():
     s = open(O+f).read()
     if not annulla:
         if all(s.count(a) == n for a, _, n in l):
             for a, b, _ in l: s = s.replace(a, b)
         else: saltati.append(f)          # Impasto ha cambiato quel punto: resta l'originale
-    scrivi(C+f, s, O+f)
+    scrivi(C+f, due_toni(s) if f.endswith(".qml") and not annulla else s, O+f)
 if annulla:
     for n in ("PetValstrax.qml", "valstrax.png"):
         if os.path.exists(C+"components/pets/"+n): os.remove(C+"components/pets/"+n)

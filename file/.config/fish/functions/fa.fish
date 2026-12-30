@@ -33,5 +33,45 @@ function __fa_mostra
     if test (count $m) -eq 2; and test $COLUMNS -ge 100
         set col (math "round(min(44, max(30, 33.3 * $m[1] / $m[2])))")
     end
-    fastfetch --logo $argv[1] --logo-width $col
+    # troppo stretto per scena e scritte affiancate: solo le scritte
+    if test $COLUMNS -lt 76
+        fastfetch --logo none
+    else
+        fastfetch --logo $argv[1] --logo-width $col
+    end
+    set -g __fa_scena $argv[1]
+    set -g __fa_colonne $COLUMNS
+end
+
+# La scena non segue da sola la finestra. Se il terminale cambia larghezza: finche' c'e' solo il saluto lo ridisegno
+# a misura; se hai gia' usato il terminale tolgo la scena, cosi' non copre il testo.
+function __fa_misura --on-signal WINCH
+    set -q __fa_scena; or return
+    status is-interactive; or return
+    # aspetta che la finestra si fermi
+    set -l prima ''
+    set -l ora (stty size </dev/tty 2>/dev/null)
+    while test "$prima" != "$ora"
+        set prima "$ora"
+        sleep 0.15
+        set ora (stty size </dev/tty 2>/dev/null)
+    end
+    set -l largo (string split ' ' -- $ora)[2]
+    test -n "$largo"; and test "$largo" != "$__fa_colonne"; or return
+    if set -q __fa_usato
+        printf '\e_Ga=d,d=A,q=2\e\\' >/dev/tty
+        set -e __fa_scena
+    else
+        set -l scena $__fa_scena
+        printf '\e_Ga=d,d=A,q=2\e\\\e[H\e[2J\e[3J' >/dev/tty
+        set -lx COLUMNS $largo
+        __fa_mostra $scena >/dev/tty
+        set -g __fa_colonne $largo
+    end
+    commandline -f repaint 2>/dev/null
+end
+
+function __fa_primo_comando --on-event fish_preexec
+    # `fa` scritto a mano disegna una scena nuova, ma sotto c'e' gia' dell'altro
+    set -g __fa_usato 1
 end

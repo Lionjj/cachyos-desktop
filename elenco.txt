@@ -10,6 +10,7 @@
 .config/pet-valstrax/gioco/*.qml
 .config/pet-valstrax/modi/*.qml
 .config/pet-valstrax/colori/colori.py
+.config/pet-valstrax/colori/*.qml
 .config/avvio-impasto/crea.py
 .config/avvio-impasto/impasto.plymouth
 .config/avvio-impasto/installa.sh
@@ -32,6 +33,7 @@
 .config/systemd/user/*.timer
 .local/bin/aggiorna
 .local/bin/airpods-associa
+.local/bin/colori
 .local/bin/cuffie
 .local/bin/discord-notch
 .local/bin/luci
