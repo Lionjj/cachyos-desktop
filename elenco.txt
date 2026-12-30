@@ -13,6 +13,8 @@
 .config/pet-valstrax/colori/*.qml
 .config/avvio-impasto/crea.py
 .config/avvio-impasto/impasto.plymouth
+.config/avvio-impasto/impasto.script
+.config/avvio-impasto/prova.sh
 .config/avvio-impasto/installa.sh
 .config/pet-valstrax/italiano/it.json
 .config/pet-valstrax/icone/*
@@ -33,6 +35,7 @@
 .config/systemd/user/*.timer
 .local/bin/aggiorna
 .local/bin/airpods-associa
+.local/bin/avvio
 .local/bin/colori
 .local/bin/cuffie
 .local/bin/discord-notch

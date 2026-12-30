@@ -25,7 +25,7 @@ Le personalizzazioni del mio desktop: CachyOS, [Hyprland](https://hypr.land) e l
 | **Modalità gioco** | Ferma sfondi ed effetti mentre si gioca, poi ripristina | `.local/bin/modalita-gioco` |
 | **Modalità** | Normale, Gioco, Film e Lavoro con Super+M o dal centro di controllo: notifiche, effetti, LED e sfondi insieme | `.config/pet-valstrax/modi`, `.local/bin/risparmio-desktop` |
 | **Colori** | Tavolozza 60/30/10 presa dallo sfondo, oppure Personale: scegli due colori (Aspetto → Tavolozza, o il comando `colori`) e il resto si calcola; bordi, LED e Firefox seguono quella scelta | `.config/pet-valstrax/colori` |
-| **Avvio** | Animazione Plymouth disegnata da `crea.py` | `.config/avvio-impasto` |
+| **Avvio** | Animazioni Plymouth a scelta (alba sulle dune, cometa, le tue lettere, anello), nei colori della tavolozza: comando `avvio` | `.config/avvio-impasto`, `.local/bin/avvio` |
 | **LED** | Striscia dietro lo schermo che nei giochi e nei video a schermo intero segue le immagini (tipo Ambilight), scheda madre MSI, pompa e ventole Corsair e tastiera Keychron Q2 nei colori del desktop | `.local/bin/luci`, `.config/luci` |
 | **Misure** | Fotogrammi, memoria video e temperature durante il gioco | `.local/bin/misura-gioco` |
 | **AirPods** | Associa, collega e scollega con un tasto | `.local/bin/airpods-associa`, `cuffie` |

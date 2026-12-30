@@ -42,7 +42,7 @@
   "lockMusic": "lyrics",
   "lockMusicGround": "wallpaper",
   "mediaCover": "circle",
-  "motionCurve": "OutCubic",
+  "motionCurve": "OutBack",
   "osdStyle": "island",
   "screenCorners": true,
   "surfaceStyle": "liquid",

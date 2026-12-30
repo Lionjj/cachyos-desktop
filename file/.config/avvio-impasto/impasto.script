@@ -1,0 +1,81 @@
+// Motore delle animazioni di avvio. In testa installa.sh mette dati.script dell'animazione scelta.
+L = Window.GetWidth(); A = Window.GetHeight(); X = Window.GetX(); Y = Window.GetY();
+spegne = 0; if (Plymouth.GetMode() == "shutdown" || Plymouth.GetMode() == "reboot") spegne = 1;
+passo = 0;
+
+fun liscio(t) { if (t < 0) t = 0; if (t > 1) t = 1; return t * t * (3 - 2 * t); }
+
+// ── A fotogrammi, al centro: entrata e poi ciclo; allo spegnimento l'entrata al contrario
+fun foto(n) {
+    if (spegne) { n = entrata - n; if (entrata == 0) n = passo % ciclo; }
+    if (spegne && n < 0) { quadro.SetOpacity(0); return; }
+    if (n >= entrata + ciclo) n = entrata + (n - entrata) % ciclo;
+    img = Image("c-" + n + ".png");
+    if (scala != 1) img = img.Scale(img.GetWidth() * scala, img.GetHeight() * scala);
+    quadro.SetImage(img);
+    quadro.SetX(X + Math.Int((L - img.GetWidth()) / 2)); quadro.SetY(Y + Math.Int((A - img.GetHeight()) / 2));
+}
+
+// ── Alba: strati che si muovono; allo spegnimento il sole tramonta
+fun strato(file, z, basso) {
+    i = Image(file); i = i.Scale(L, Math.Int(i.GetHeight() * L / 1920 * alto));
+    s = Sprite(i); s.SetX(X); s.SetZ(z);
+    if (basso) s.SetY(Y + A - i.GetHeight()); else s.SetY(Y);
+    return s;
+}
+fun alba(sec) {
+    inizio = 0; if (cometa && !spegne) inizio = 1.1;
+    t = (sec - inizio) / 4.2; if (spegne) t = 1 - sec / 2.6;
+    if (t < 0) t = 0; if (t > 1) t = 1;
+    su = 1 - (1 - t) * (1 - t);
+    respiro = 0; if (t >= 1) respiro = Math.Sin((sec - inizio - 4.2) * 1.6) * 0.06;
+    chiarore.SetOpacity(liscio(t * 1.15) * 0.94 + respiro);
+    luce.SetOpacity(liscio((t - 0.15) / 0.85) * 0.94 + respiro);
+    sole.SetOpacity(liscio(t * 8));
+    sole.SetY(Math.Int(Y + A * (0.81 - 0.42 * su) - sole_alto / 2));
+    if (cometa && !spegne) {
+        if (sec < 1.2) {
+            q = sec / 1.1; x = X + L * (0.02 + 0.48 * q); y = Y + A * (-0.05 + 0.62 * q);
+            stella.SetX(Math.Int(x - stella_l)); stella.SetY(Math.Int(y - stella_a)); stella.SetOpacity(1);
+        } else stella.SetOpacity(0);
+    }
+}
+
+if (tipo == "foto") {
+    scala = 1; if (A < 1000) scala = A / 1080;
+    quadro = Sprite(); quadro.SetZ(1);
+} else {
+    alto = (A / 1080) / (L / 1920);
+    notte = strato("notte.png", 0, 0); chiarore = strato("chiarore.png", 1, 0);
+    i = Image("sole.png"); k = A / 1080; if (k != 1) i = i.Scale(Math.Int(760 * k), Math.Int(760 * k));
+    sole = Sprite(i); sole.SetZ(2); sole_alto = i.GetHeight(); sole.SetX(Math.Int(X + L / 2 - i.GetWidth() / 2));
+    dune = strato("dune.png", 4, 1); luce = strato("dune-luce.png", 5, 1);
+    if (cometa) { i = Image("cometa.png"); stella = Sprite(i); stella.SetZ(3); stella.SetOpacity(0); stella_l = 460; stella_a = 280; }
+}
+
+// Plymouth chiama 50 volte al secondo: si disegna una volta si' e una no
+fun disegna() {
+    if (passo % 2 == 0) { if (tipo == "foto") foto(passo / 2); else alba(passo / 50); }
+    passo++;
+}
+Plymouth.SetRefreshFunction(disegna);
+
+// ── Scritte: password del disco, messaggi, aggiornamenti
+// (dentro le funzioni serve "global.", altrimenti la scritta sparisce appena finita la funzione)
+fun scritta(testo, y, z) {
+    i = Image.Text(testo, 0.96, 0.92, 0.96, 1, "Inter 14"); s = Sprite(i); s.SetZ(z);
+    s.SetX(X + (L - i.GetWidth()) / 2); s.SetY(Y + A * y); return s;
+}
+fun chiedi(domanda, quanti) {
+    punti = ""; for (n = 0; n < quanti; n++) punti += "• ";
+    global.d1 = scritta(domanda, 0.84, 100); global.d2 = scritta(punti, 0.88, 101);
+}
+fun normale() { global.d1 = NULL; global.d2 = NULL; }
+fun messaggio(testo) { global.m1 = scritta(testo, 0.93, 100); }
+fun nascondi(testo) { global.m1 = NULL; }
+fun aggiorna(quanto) { global.m2 = scritta("Aggiorno il sistema: " + quanto + "%. Non spegnere il computer.", 0.88, 100); }
+Plymouth.SetDisplayPasswordFunction(chiedi);
+Plymouth.SetDisplayNormalFunction(normale);
+Plymouth.SetDisplayMessageFunction(messaggio);
+Plymouth.SetHideMessageFunction(nascondi);
+Plymouth.SetSystemUpdateFunction(aggiorna);
