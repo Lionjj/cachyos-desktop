@@ -15,6 +15,7 @@
 .config/avvio-impasto/impasto.plymouth
 .config/avvio-impasto/impasto.script
 .config/avvio-impasto/prova.sh
+.config/avvio-impasto/paesaggi.py
 .config/avvio-impasto/installa.sh
 .config/pet-valstrax/italiano/it.json
 .config/pet-valstrax/icone/*

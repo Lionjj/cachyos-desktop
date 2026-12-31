@@ -3,8 +3,9 @@
 # avvio anteprima NOME          la mostra in una finestra (Q per chiudere)
 # avvio usa NOME                la installa, nei colori del momento (chiede la password)
 # avvio annulla                 rimette la schermata originale
-D=~/.config/avvio-impasto; V=$(xdg-user-dir VIDEOS)/anteprime-avvio; TUTTE="alba alba-cometa cometa valstrax anello"
-declare -A COSA=([alba]="il sole sorge sulle dune; allo spegnimento tramonta" [alba-cometa]="una cometa cade e fa sorgere il sole" [cometa]="una scia arancione disegna un anello lilla"
+D=~/.config/avvio-impasto; V=$(xdg-user-dir VIDEOS)/anteprime-avvio; TUTTE="collina deserto montagne mare bosco cometa valstrax anello"
+declare -A COSA=([collina]="un albero, la luna che sorge e le stelle cadenti" [deserto]="stelle cadenti, poi il sole sorge sulle dune" [montagne]="il sole sorge fra le cime innevate"
+    [mare]="alba sull'acqua, con il faro" [bosco]="aurora sopra i pini, con le lucciole" [cometa]="semplice: una cometa disegna il cerchio di caricamento"
     [valstrax]="Valstrax si accende pixel per pixel" [anello]="l'anello che gira, il primo")
 nota() { case " $TUTTE " in *" $1 "*) ;; *) echo "Non conosco '$1'. Scegli tra: $TUTTE" >&2; exit 1 ;; esac; }
 case "${1:-}" in
@@ -12,7 +13,7 @@ case "${1:-}" in
         for n in $TUTTE; do [ "$n" = "$ora" ] && s="●" || s="○"; printf '%s %-12s %s\n' "$s" "$n" "${COSA[$n]}"; done
         echo; echo "avvio anteprima NOME   avvio usa NOME" ;;
     anteprima) nota "$2"; mkdir -p "$V"
-        [ -s "$V/$2.mp4" ] || { echo "La preparo..."; [ -s "$D/immagini/$2/dati.script" ] || "$D/crea.py" "$2"; "$D/prova.sh" "$2" 8 "$V/$2.mp4" 2>/dev/null; }
+        [ -s "$V/$2.mp4" ] || { echo "La preparo..."; [ -s "$D/immagini/$2/dati.script" ] || "$D/crea.py" "$2"; W=2560 A=1440 "$D/prova.sh" "$2" 8 "$V/$2.mp4" 2>/dev/null; }
         exec mpv --really-quiet --loop --title="Anteprima: $2" "$V/$2.mp4" ;;
     usa) nota "$2"; "$D/crea.py" "$2" && pkexec "$D/installa.sh" "$2" ;;
     annulla) pkexec "$D/installa.sh" annulla ;;

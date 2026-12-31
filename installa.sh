@@ -18,6 +18,6 @@ Ora, un passo alla volta:
   3. Barra:   ~/.config/pet-valstrax/applica.sh
   4. Giochi:  systemctl --user enable --now modalita-gioco
   5. Discord: discord-notch configura
-  5b. Avvio:  avvio usa alba   (oppure alba-cometa, cometa, ...: "avvio" mostra l elenco)
+  5b. Avvio:  avvio usa collina   (oppure deserto, cometa, ...: "avvio" mostra l elenco)
   6. LED:     ~/.config/luci/compila, poi luci; systemctl --user enable --now risparmio-desktop   (dispositivi e schermo si cambiano in ~/.config/luci/luci.json)
 T
